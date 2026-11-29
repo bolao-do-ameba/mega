@@ -61,8 +61,9 @@ let state = {
   convitePendente: null
 };
 
-// Card de resultado da Mega-Sena aparece apenas nas telas operacionais do bolão
-const ABAS_COM_RESULTADO = new Set(['tabPagar', 'tabJogosRodadas', 'tabResumo']);
+// Carrossel compacto aparece nas telas operacionais; card de resultado Mega-Sena apenas em Rodadas & Concursos
+const ABAS_COM_CARROSSEL_COMPACTO = new Set(['tabPagar', 'tabJogosRodadas', 'tabResumo']);
+const ABAS_COM_RESULTADO = new Set(['tabJogosRodadas']);
 
 // =========================================================================
 // DICIONÁRIO DE EXPLICAÇÕES DO BOTÃO "i" (MODAL DE INFORMAÇÃO)
@@ -738,11 +739,12 @@ function usuarioEhAdminNoBolao() {
 
 function atualizarVisibilidadeTopoPorAba(tabId) {
   const aba = tabId || state.abaAtual || 'tabInicio';
-  const mostrarOperacional = ABAS_COM_RESULTADO.has(aba);
+  const mostrarCarrossel = ABAS_COM_CARROSSEL_COMPACTO.has(aba);
+  const mostrarResultado = ABAS_COM_RESULTADO.has(aba);
 
   const bannerMega = document.getElementById('cardUltimoResultado');
   if (bannerMega) {
-    bannerMega.classList.toggle('hidden', !mostrarOperacional);
+    bannerMega.classList.toggle('hidden', !mostrarResultado);
   }
 
   const compactWrap = document.getElementById('bolaoCompactCarouselWrap');
@@ -750,7 +752,7 @@ function atualizarVisibilidadeTopoPorAba(tabId) {
     const temBoloes = (state.boloes || []).some(b =>
       ['APROVADO', 'PENDENTE'].includes(String(b.status_membro || '').toUpperCase())
     );
-    compactWrap.classList.toggle('hidden', !mostrarOperacional || !temBoloes);
+    compactWrap.classList.toggle('hidden', !mostrarCarrossel || !temBoloes);
   }
 
   document.querySelectorAll('#topQuickNav .top-quick-btn').forEach(btn => {
@@ -807,7 +809,7 @@ function renderizarCarrosselCompactoBoloes() {
   }).join('');
 
   const ativoEl = track.querySelector('.bolao-compact-card.active');
-  if (ativoEl && ABAS_COM_RESULTADO.has(state.abaAtual)) {
+  if (ativoEl && ABAS_COM_CARROSSEL_COMPACTO.has(state.abaAtual)) {
     setTimeout(() => {
       try { ativoEl.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' }); } catch (_) {}
     }, 30);
