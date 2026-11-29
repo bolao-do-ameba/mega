@@ -13,7 +13,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Bolão Ameba" />
 
-  <link rel="stylesheet" href="./css/styles.css?v=8" />
+  <link rel="stylesheet" href="./css/styles.css?v=9" />
 
   <script src="./config.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
@@ -44,6 +44,24 @@
     </div>
   </div>
 </header>
+
+<!-- BARRA SUPERIOR DE ATALHOS RÁPIDOS (VISÍVEL EM TODAS AS PÁGINAS) -->
+<nav id="topQuickNav" class="top-quick-nav hidden" aria-label="Acesso rápido">
+  <div class="top-quick-inner">
+    <button type="button" class="top-quick-btn" data-tab="tabPagar" onclick="trocarAba('tabPagar')">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+      <span>Pagar</span>
+    </button>
+    <button type="button" class="top-quick-btn" data-tab="tabJogosRodadas" onclick="trocarAba('tabJogosRodadas')">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M13 5v2"/><path d="M13 17v2"/><path d="M13 11v2"/></svg>
+      <span>Rodadas & Concursos</span>
+    </button>
+    <button type="button" class="top-quick-btn" data-tab="tabResumo" onclick="trocarAba('tabResumo')">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+      <span>Resumo</span>
+    </button>
+  </div>
+</nav>
 
 <!-- MENU SANDUÍCHE LATERAL (DRAWER) -->
 <div id="sideMenuBackdrop" class="drawer-backdrop hidden" onclick="fecharMenuLateral()"></div>
@@ -142,6 +160,11 @@
         <button type="button" class="btn-secondary btn-sm" onclick="ocultarBannerPushSessao()" aria-label="Fechar aviso">✕</button>
       </div>
     </div>
+    <!-- CARROSSEL COMPACTO PARA TROCAR DE BOLÃO (EXIBIDO EM PAGAR, RODADAS & CONCURSOS E RESUMO) -->
+    <section id="bolaoCompactCarouselWrap" class="bolao-compact-wrap hidden" aria-label="Trocar de bolão">
+      <div id="bolaoCompactCarouselTrack" class="bolao-compact-carousel" role="region" aria-label="Bolões disponíveis"></div>
+    </section>
+
     <!-- CARD ÚLTIMO RESULTADO DA MEGA-SENA (EXIBIDO APENAS EM PAGAR, JOGOS & CONCURSOS E RESUMO) -->
     <section id="cardUltimoResultado" class="card mega-banner hidden">
       <div class="row-between">
@@ -172,12 +195,15 @@
       <div id="boloesCarouselDots" class="carousel-dots"></div>
     </section>
 
-    <!-- ABA 1: PAGAR E LEITOR DE COMPROVANTE -->
+    <!-- ABA 1: PAGAR, CRÉDITO E LEITOR DE COMPROVANTE -->
     <section id="tabPagar" class="tab-content hidden">
       <div class="card">
-        <div class="card-title-row">
-          <h2>💸 Pix</h2>
-          <button type="button" class="info-btn" onclick="abrirInfoModal('pix')" aria-label="Informações sobre Pix">i</button>
+        <div class="row-between" style="margin-bottom:12px;">
+          <div class="card-title-row" style="margin-bottom:0;">
+            <h2 style="margin:0;">💸 Pix & Pagamentos</h2>
+            <button type="button" class="info-btn" onclick="abrirInfoModal('pix')" aria-label="Informações sobre Pix">i</button>
+          </div>
+          <button type="button" class="btn-primary btn-sm" onclick="abrirLeitorCredito()">＋ Pagar / Crédito</button>
         </div>
 
         <div id="pixBoxArea" class="pix-box">
@@ -190,6 +216,16 @@
           <button class="btn-primary btn-sm" onclick="copiarPix()">Copiar Pix</button>
         </div>
 
+        <!-- SALDO DE CRÉDITO DISPONÍVEL DO USUÁRIO NESTE BOLÃO -->
+        <div id="meuCreditoBox" class="credito-banner hidden">
+          <div style="min-width:0; flex:1;">
+            <div class="muted" style="font-size:0.74rem; text-transform:uppercase; letter-spacing:0.03em;">💰 Crédito Disponível</div>
+            <strong id="meuCreditoValor" style="font-size:1.1rem; color:#34d399;">R$ 0,00</strong>
+            <div class="muted" style="font-size:0.76rem; margin-top:2px;">Descontado automaticamente nas próximas rodadas</div>
+          </div>
+          <button type="button" class="btn-secondary btn-sm" onclick="abrirLeitorCredito()">＋ Adicionar</button>
+        </div>
+
         <div id="pendenciasArea">
           <div class="card-title-row" style="margin-bottom:8px;">
             <h3 style="margin:0;">Pendências</h3>
@@ -199,23 +235,78 @@
         </div>
       </div>
 
-      <!-- CARD DE LEITURA DE COMPROVANTE -->
+      <!-- CARD DE PAGAMENTO / CRÉDITO (COMPROVANTE OCR OU CADASTRO MANUAL) -->
       <div id="boxLeitor" class="card hidden">
         <div class="row-between" style="margin-bottom:10px;">
           <div class="card-title-row" style="margin-bottom:0;">
-            <h2 style="margin:0;">🧾 Comprovante</h2>
-            <button type="button" class="info-btn" onclick="abrirInfoModal('comprovante')" aria-label="Informações sobre comprovante">i</button>
+            <h2 style="margin:0;">🧾 Registrar Pagamento / Crédito</h2>
+            <button type="button" class="info-btn" onclick="abrirInfoModal('comprovante')" aria-label="Informações sobre comprovante e crédito">i</button>
           </div>
           <button class="btn-secondary btn-sm" onclick="fecharLeitor()">Fechar</button>
         </div>
+
         <div id="leitorResumo" class="muted" style="margin-bottom:10px;"></div>
 
-        <label for="arquivoComprovante">Arquivo (PDF ou imagem)</label>
-        <input id="arquivoComprovante" type="file" accept=".pdf,image/*" onchange="processarComprovante(event)" />
+        <div class="filter-pills" style="margin-bottom:12px;">
+          <button id="btnModoPagOcr" type="button" class="pill-btn active" onclick="trocarModoLeitorPag('ocr')">📎 Comprovante (OCR)</button>
+          <button id="btnModoPagManual" type="button" class="pill-btn" onclick="trocarModoLeitorPag('manual')">✍️ Cadastro Manual</button>
+        </div>
 
-        <div id="leitorProgressoWrap" class="hidden" style="margin-top:10px;">
-          <div id="leitorStatusTexto" class="muted">Processando...</div>
-          <div class="progress-bar-bg"><div id="leitorProgressoBar" class="progress-bar-fill"></div></div>
+        <!-- MODO 1: COMPROVANTE VIA OCR -->
+        <div id="blocoPagOcr">
+          <label for="arquivoComprovante">Arquivo do comprovante (PDF ou imagem)</label>
+          <input id="arquivoComprovante" type="file" accept=".pdf,image/*" onchange="processarComprovante(event)" />
+
+          <div id="leitorProgressoWrap" class="hidden" style="margin-top:10px;">
+            <div id="leitorStatusTexto" class="muted">Processando...</div>
+            <div class="progress-bar-bg"><div id="leitorProgressoBar" class="progress-bar-fill"></div></div>
+          </div>
+
+          <div id="leitorConfirmacaoWrap" class="hidden" style="margin-top:12px;">
+            <div id="ocrPagInfo" class="alert alert-ok" style="margin-top:0;"></div>
+            <div class="grid-2" style="margin-top:8px;">
+              <div>
+                <label for="ocrPagValor">Valor lido (R$)</label>
+                <input id="ocrPagValor" type="text" inputmode="decimal" oninput="atualizarPreviewSplitOcr()" />
+              </div>
+              <div>
+                <label for="ocrPagTxId">ID Transação</label>
+                <input id="ocrPagTxId" type="text" placeholder="Opcional se manual" />
+              </div>
+            </div>
+            <div id="ocrPagSplitPreview" class="muted" style="margin-top:8px;"></div>
+            <div class="toolbar-inline" style="margin-top:12px; justify-content:flex-end;">
+              <button type="button" class="btn-secondary btn-sm" onclick="fecharLeitor()">Cancelar</button>
+              <button id="btnConfirmarOcrPag" type="button" class="btn-primary btn-sm" onclick="confirmarPagamentoOcr()">Confirmar Lançamento</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- MODO 2: CADASTRO MANUAL DE PAGAMENTO / CRÉDITO -->
+        <div id="blocoPagManual" class="hidden">
+          <div class="grid-2">
+            <div>
+              <label for="pagManualValor">Valor transferido (R$)</label>
+              <input id="pagManualValor" type="text" inputmode="decimal" placeholder="Ex: 50,00" oninput="atualizarPreviewPagManual()" />
+            </div>
+            <div>
+              <label for="pagManualData">Data</label>
+              <input id="pagManualData" type="date" />
+            </div>
+          </div>
+
+          <label for="pagManualObs">Observação (opcional)</label>
+          <input id="pagManualObs" type="text" placeholder="Ex: Pix adiantado / Crédito para próximas rodadas" />
+
+          <label for="pagManualArquivo">Comprovante opcional (PDF ou imagem)</label>
+          <input id="pagManualArquivo" type="file" accept=".pdf,image/*" />
+
+          <div id="pagManualPreview" class="muted" style="margin-top:8px;"></div>
+
+          <div class="toolbar-inline" style="margin-top:14px; justify-content:flex-end;">
+            <button type="button" class="btn-secondary btn-sm" onclick="fecharLeitor()">Cancelar</button>
+            <button id="btnSalvarPagManual" type="button" class="btn-primary btn-sm" onclick="salvarPagamentoManualUsuario()">Salvar Pagamento / Crédito</button>
+          </div>
         </div>
 
         <div id="leitorResultado"></div>
@@ -225,6 +316,15 @@
           <summary>Texto extraído</summary>
           <pre id="textoBrutoExtraido"></pre>
         </details>
+      </div>
+
+      <!-- HISTÓRICO DE CRÉDITOS DO USUÁRIO NESTE BOLÃO -->
+      <div id="boxMeusCreditos" class="card hidden">
+        <div class="card-title-row">
+          <h2>💰 Meus Créditos</h2>
+          <button type="button" class="info-btn" onclick="abrirInfoModal('credito')" aria-label="Informações sobre créditos">i</button>
+        </div>
+        <div id="listaMeusCreditos"></div>
       </div>
     </section>
 
@@ -258,9 +358,6 @@
           </div>
         </div>
 
-        <label for="rodadaDescricao">Descrição da Rodada</label>
-        <input id="rodadaDescricao" type="text" placeholder="Ex: Rodada Teimosinha 3087 a 3090" />
-
         <div class="grid-3">
           <div>
             <label for="rodadaConcurso">Conc. Inicial</label>
@@ -272,10 +369,13 @@
           </div>
           <div>
             <label for="rodadaDataBilhete">Data do Bilhete</label>
-            <input id="rodadaDataBilhete" type="text" placeholder="17/11/2026" />
+            <input id="rodadaDataBilhete" type="date" />
           </div>
         </div>
         <div id="previewIntervaloConcursos" class="muted" style="margin-top:6px;"></div>
+
+        <label for="rodadaDescricao">Descrição da Rodada (automática)</label>
+        <input id="rodadaDescricao" type="text" readonly placeholder="Ex: 3087 a 3090" />
 
         <label for="rodadaValorTotal">Valor Total Gasto na Rodada (R$)</label>
         <input id="rodadaValorTotal" type="text" inputmode="decimal" placeholder="72,00" oninput="recalcularPreviewRodada()" />
@@ -315,25 +415,14 @@
 
         <div class="summary-strip" id="previewRodadaBox" style="margin-top:16px;">
           <div>Cotas do Bolão: <strong id="prevTotalCotas">0</strong></div>
-          <div><span id="prevStatusCotas" class="badge badge-red">Selecione</span></div>
+          <div><span id="prevStatusCotas" class="badge badge-red">Carregando</span></div>
           <div>1 Cota: <strong id="prevValorInteira">R$ 0,00</strong></div>
           <div>0,5 Cota: <strong id="prevValorMeia">R$ 0,00</strong></div>
         </div>
-        <div id="prevSalvarHint" class="muted" style="margin:-4px 0 10px; font-size:0.8rem;"></div>
-
-        <details id="detalhesParticipantesRodada" class="cota-override-details">
-          <summary>👥 Cotas desta rodada (usa a cota configurada de cada membro no bolão)</summary>
-          <div class="row-between" style="margin:10px 0 8px;">
-            <span class="muted" style="font-size:0.78rem;">Configure a cota fixa de cada membro em <strong>Admin → Bolões → Membros</strong>.</span>
-            <div class="toolbar-inline" style="gap:6px;">
-              <button type="button" class="btn-secondary btn-sm" onclick="aplicarCotasPadraoRodada()">Usar Padrão</button>
-              <button type="button" class="btn-secondary btn-sm" onclick="definirCotaTodosAdmin('1')">Todos: 1</button>
-              <button type="button" class="btn-secondary btn-sm" onclick="definirCotaTodosAdmin('0')">Zerar</button>
-              <button type="button" class="btn-secondary btn-sm" onclick="recarregarParticipantesCadastro()" title="Recarregar participantes">↻</button>
-            </div>
-          </div>
-          <div id="listaParticipantesAdmin"></div>
-        </details>
+        <div id="prevCotasPadraoNota" class="muted" style="margin:-4px 0 6px; font-size:0.78rem;">
+          Rateio automático pelas cotas configuradas de cada membro neste bolão (<strong>Admin → Bolões → Membros</strong>).
+        </div>
+        <div id="prevSalvarHint" class="muted" style="margin:0 0 10px; font-size:0.8rem;"></div>
 
         <div class="toolbar-inline" style="margin-top:12px;">
           <button id="btnCancelarRodada" type="button" class="btn-danger" style="flex:1; min-width:110px;" onclick="cancelarCadastroRodada()">Cancelar</button>
@@ -771,23 +860,23 @@
 
     <input id="editRodadaId" type="hidden" />
 
-    <label for="editRodadaDescricao">Descrição</label>
-    <input id="editRodadaDescricao" type="text" />
-
     <div class="grid-3">
       <div>
         <label for="editRodadaConcurso">Conc. Inicial</label>
-        <input id="editRodadaConcurso" type="number" inputmode="numeric" min="1" />
+        <input id="editRodadaConcurso" type="number" inputmode="numeric" min="1" oninput="atualizarDescricaoEdicaoRodada()" />
       </div>
       <div>
         <label for="editRodadaConcursoFim">Conc. Final</label>
-        <input id="editRodadaConcursoFim" type="number" inputmode="numeric" min="1" />
+        <input id="editRodadaConcursoFim" type="number" inputmode="numeric" min="1" oninput="atualizarDescricaoEdicaoRodada()" />
       </div>
       <div>
         <label for="editRodadaDataBilhete">Data Bilhete</label>
-        <input id="editRodadaDataBilhete" type="text" placeholder="17/11/2026" />
+        <input id="editRodadaDataBilhete" type="date" />
       </div>
     </div>
+
+    <label for="editRodadaDescricao">Descrição (automática)</label>
+    <input id="editRodadaDescricao" type="text" readonly />
 
     <div class="grid-2">
       <div>
@@ -1045,12 +1134,12 @@
 </div>
 
 <!-- MÓDULOS JAVASCRIPT (CARREGADOS EM ORDEM) -->
-<script src="./js/core.js?v=8"></script>
-<script src="./js/convite.js?v=8"></script>
-<script src="./js/ocr-pix.js?v=8"></script>
-<script src="./js/ocr-bilhete.js?v=8"></script>
-<script src="./js/abas-membro.js?v=8"></script>
-<script src="./js/abas-admin.js?v=8"></script>
-<script src="./js/tour.js?v=8"></script>
+<script src="./js/core.js?v=9"></script>
+<script src="./js/convite.js?v=9"></script>
+<script src="./js/ocr-pix.js?v=9"></script>
+<script src="./js/ocr-bilhete.js?v=9"></script>
+<script src="./js/abas-membro.js?v=9"></script>
+<script src="./js/abas-admin.js?v=9"></script>
+<script src="./js/tour.js?v=9"></script>
 </body>
 </html>
