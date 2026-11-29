@@ -26,6 +26,16 @@ function obterCotaPadraoUsuario_(u) {
   return 1;
 }
 
+function obterParticipantesPadraoBolao_() {
+  return (Array.isArray(state.usuarios) ? state.usuarios : [])
+    .map(u => ({
+      id_usuario: String(u.id_usuario || '').trim(),
+      nome_usuario: String(u.nome || u.id_usuario || '').trim(),
+      fracao_cota: obterCotaPadraoUsuario_(u)
+    }))
+    .filter(p => p.id_usuario && p.fracao_cota > 0);
+}
+
 
 // =========================================================================
 // ABERTURA / FECHAMENTO DO PAINEL "CADASTRAR JOGOS" (EM JOGOS & CONCURSOS)
@@ -36,14 +46,16 @@ async function abrirCadastroJogos() {
   const card = document.getElementById('cardAdminRodada');
   if (!card) return;
 
-  const estavaOculto = card.classList.contains('hidden');
   if (!Array.isArray(state.jogosBuilderNovo) || state.jogosBuilderNovo.length === 0) {
     state.jogosBuilderNovo = [[]];
   }
 
   card.classList.remove('hidden');
-  renderAdminFormRodada(estavaOculto);
+  renderAdminFormRodada();
   renderJogosBuilder('novo');
+  if (typeof atualizarPreviewIntervaloConcursos === 'function') {
+    atualizarPreviewIntervaloConcursos();
+  }
 
   setTimeout(() => {
     card.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -60,9 +72,9 @@ function fecharCadastroJogos() {
 }
 
 async function recarregarParticipantesCadastro() {
-  const container = document.getElementById('listaParticipantesAdmin');
-  if (container) {
-    container.innerHTML = '<div class="muted">Carregando participantes do bolão...</div>';
+  const notaEl = document.getElementById('prevCotasPadraoNota');
+  if (notaEl) {
+    notaEl.textContent = 'Carregando membros e cotas configuradas do bolão...';
   }
   try {
     if (state.bolaoId) {
@@ -91,15 +103,15 @@ async function recarregarParticipantesCadastro() {
       }];
     }
   } catch (err) {
-    if (container) {
-      container.innerHTML = `<div class="alert alert-err">Erro ao carregar participantes: ${escapeHtml(err.message || err)}</div>`;
+    if (notaEl) {
+      notaEl.innerHTML = `<span style="color:#f87171;">Erro ao carregar membros: ${escapeHtml(err.message || err)}</span>`;
     }
   }
-  renderAdminFormRodada(true);
+  renderAdminFormRodada();
 }
 
 function aplicarCotasPadraoRodada() {
-  renderAdminFormRodada(true);
+  renderAdminFormRodada();
 }
 
 function definirCotaTodosAdmin(valor) {
@@ -468,66 +480,35 @@ function fecharSeletorDezena() {
 // =========================================================================
 // FORMULÁRIO DE NOVO CONCURSO / CADASTRO DE JOGOS
 // =========================================================================
-function renderAdminFormRodada(forcarPadrao = false) {
-  const container = document.getElementById('listaParticipantesAdmin');
-  if (!container) return;
-
+function renderAdminFormRodada() {
   const bolao = obterBolaoAtivoLocal();
   const badgeRodada = document.getElementById('adminRodadaBolaoBadge');
   if (badgeRodada) badgeRodada.textContent = bolao ? bolao.nome : '';
 
-  const mapaSelecionadas = {};
-  if (!forcarPadrao) {
-    container.querySelectorAll('.select-cota-admin').forEach(s => {
-      mapaSelecionadas[s.dataset.uid] = s.value;
-    });
+  const notaEl = document.getElementById('prevCotasPadraoNota');
+  const participantes = obterParticipantesPadraoBolao_();
+
+  if (notaEl) {
+    if (!Array.isArray(state.usuarios) || state.usuarios.length === 0) {
+      notaEl.innerHTML = `Nenhum membro carregado. <button type="button" class="btn-secondary icon-action-btn" style="margin-left:6px;" onclick="recarregarParticipantesCadastro()">↻ Carregar membros</button>`;
+    } else if (participantes.length === 0) {
+      notaEl.innerHTML = `Nenhum membro possui cota maior que 0 neste bolão. Configure as cotas em <strong>Admin → Bolões → Membros</strong>.`;
+    } else {
+      notaEl.innerHTML = `Rateio automático pelas cotas configuradas de <strong>${participantes.length} membro(s)</strong> neste bolão (<strong>Admin → Bolões → Membros</strong>). Alterações de cota valem apenas para rodadas futuras.`;
+    }
   }
-  const temSelecaoAnterior = Object.keys(mapaSelecionadas).length > 0;
-
-  if (!Array.isArray(state.usuarios) || state.usuarios.length === 0) {
-    container.innerHTML = `
-      <div class="alert alert-warn" style="margin-top:0;">
-        Nenhum participante carregado para este bolão ainda.
-        <button type="button" class="btn-secondary btn-sm" style="margin-left:8px;" onclick="recarregarParticipantesCadastro()">↻ Carregar participantes</button>
-      </div>
-    `;
-    recalcularPreviewRodada();
-    return;
-  }
-
-  container.innerHTML = state.usuarios.map(u => {
-    const cotaPadrao = obterCotaPadraoUsuario_(u);
-    const val = (!forcarPadrao && temSelecaoAnterior && mapaSelecionadas[u.id_usuario] !== undefined)
-      ? mapaSelecionadas[u.id_usuario]
-      : String(cotaPadrao);
-
-    const opcoes = ['0', '0.5', '1', '1.5', '2', '2.5', '3'];
-    if (!opcoes.includes(val)) opcoes.push(val);
-
-    const labelPadrao = String(cotaPadrao).replace('.', ',');
-    return `
-      <div class="cota-row">
-        <div>
-          <strong>${escapeHtml(u.nome)}</strong>
-          <div class="muted" style="font-size:0.74rem;">Cota padrão: ${labelPadrao}</div>
-        </div>
-        <select class="select-cota-admin" data-uid="${u.id_usuario}" data-nome="${escapeHtml(u.nome)}" onchange="recalcularPreviewRodada()">
-          ${opcoes.map(op => {
-            const lbl = op === '0.5' ? '0,5 (Meia)' : (op === '1' ? '1 (Inteira)' : op.replace('.', ','));
-            return `<option value="${op}" ${val === op ? 'selected' : ''}>${lbl}</option>`;
-          }).join('')}
-        </select>
-      </div>
-    `;
-  }).join('');
 
   recalcularPreviewRodada();
 }
 
 function recalcularPreviewRodada() {
-  const selects = [...document.querySelectorAll('.select-cota-admin')];
+  const participantes = obterParticipantesPadraoBolao_();
   const valorTotal = parseNumeroBR(document.getElementById('rodadaValorTotal')?.value);
-  const totalCotas = selects.reduce((acc, s) => acc + parseFloat(s.value || 0), 0);
+  const concIni = parseInt(String(document.getElementById('rodadaConcurso')?.value || '').replace(/\D/g, ''), 10);
+  const concFimRaw = parseInt(String(document.getElementById('rodadaConcursoFim')?.value || '').replace(/\D/g, ''), 10);
+  const concFimInvalido = !isNaN(concIni) && concIni > 0 && !isNaN(concFimRaw) && concFimRaw > 0 && concFimRaw < concIni;
+
+  const totalCotas = Number(participantes.reduce((acc, p) => acc + p.fracao_cota, 0).toFixed(2));
   const ehInteiro = totalCotas > 0 && (Math.round(totalCotas * 100) % 100 === 0);
 
   const totalEl = document.getElementById('prevTotalCotas');
@@ -542,12 +523,22 @@ function recalcularPreviewRodada() {
   if (totalCotas === 0) {
     statusEl.className = 'badge badge-red';
     statusEl.textContent = 'Sem cotas';
-    motivoBloqueio = 'Configure a cota padrão dos membros em Admin → Bolões → Membros ou abra "Cotas desta rodada" abaixo.';
+    motivoBloqueio = 'Configure a cota padrão dos membros em Admin → Bolões → Membros para liberar o rateio automático.';
     btn.disabled = true;
   } else if (!ehInteiro) {
     statusEl.className = 'badge badge-amber';
     statusEl.textContent = 'Meia sem par';
-    motivoBloqueio = 'A soma das cotas está fracionada. Ajuste em "Cotas desta rodada" (ou em Admin → Membros) para fechar um número inteiro.';
+    motivoBloqueio = 'A soma das cotas do bolão está fracionada. Ajuste em Admin → Bolões → Membros para fechar um número inteiro.';
+    btn.disabled = true;
+  } else if (isNaN(concIni) || concIni <= 0) {
+    statusEl.className = 'badge badge-blue';
+    statusEl.textContent = 'Informe conc.';
+    motivoBloqueio = 'Informe o Concurso Inicial (e Final, se for Teimosinha) para gerar a descrição da rodada.';
+    btn.disabled = true;
+  } else if (concFimInvalido) {
+    statusEl.className = 'badge badge-red';
+    statusEl.textContent = 'Conc. inválido';
+    motivoBloqueio = 'O Concurso Final não pode ser menor que o Concurso Inicial.';
     btn.disabled = true;
   } else if (valorTotal <= 0) {
     statusEl.className = 'badge badge-amber';
@@ -598,7 +589,7 @@ function limparFormularioRodada() {
   state.ocrLogsAcumulados = [];
   state.jogosBuilderNovo = [[]];
 
-  renderAdminFormRodada(true);
+  renderAdminFormRodada();
   renderJogosBuilder('novo');
   recalcularPreviewRodada();
 }
@@ -621,10 +612,10 @@ function cancelarCadastroRodada() {
 }
 
 async function criarNovaRodada() {
-  let descricao = document.getElementById('rodadaDescricao').value.trim();
   const concursoIniRaw = document.getElementById('rodadaConcurso').value.trim();
   const concursoFimRaw = document.getElementById('rodadaConcursoFim').value.trim();
-  const dataBilhete = document.getElementById('rodadaDataBilhete').value.trim();
+  const dataBilheteRaw = document.getElementById('rodadaDataBilhete').value.trim();
+  const dataBilhete = typeof dataISOParaBR_ === 'function' ? dataISOParaBR_(dataBilheteRaw) : dataBilheteRaw;
   const valorTotal = parseNumeroBR(document.getElementById('rodadaValorTotal').value);
 
   const { jogosValidos, erros } = extrairJogosDoBuilder('novo');
@@ -635,34 +626,30 @@ async function criarNovaRodada() {
 
   const iniNum = parseInt(concursoIniRaw.replace(/\D/g, ''), 10);
   const fimNum = parseInt((concursoFimRaw || concursoIniRaw).replace(/\D/g, ''), 10);
+  if (isNaN(iniNum) || iniNum <= 0) {
+    showMsg('adminRodadaFeedback', 'Informe o número do concurso inicial.', 'err');
+    return;
+  }
+  if (!isNaN(fimNum) && fimNum < iniNum) {
+    showMsg('adminRodadaFeedback', `Concurso final (${fimNum}) não pode ser menor que o inicial (${iniNum}).`, 'err');
+    return;
+  }
+  const fimFinal = (!isNaN(fimNum) && fimNum > 0) ? fimNum : iniNum;
+  if ((fimFinal - iniNum + 1) > 50) {
+    showMsg('adminRodadaFeedback', 'Intervalo de concursos muito grande (máximo 50).', 'err');
+    return;
+  }
+
   const concursos = [];
+  for (let c = iniNum; c <= fimFinal; c++) concursos.push(String(c));
 
-  if (!isNaN(iniNum) && iniNum > 0) {
-    if (!isNaN(fimNum) && fimNum < iniNum) {
-      showMsg('adminRodadaFeedback', `Concurso final (${fimNum}) não pode ser menor que o inicial (${iniNum}).`, 'err');
-      return;
-    }
-    const fimFinal = !isNaN(fimNum) ? fimNum : iniNum;
-    if ((fimFinal - iniNum + 1) > 50) {
-      showMsg('adminRodadaFeedback', 'Intervalo de concursos muito grande (máximo 50).', 'err');
-      return;
-    }
-    for (let c = iniNum; c <= fimFinal; c++) concursos.push(String(c));
-  }
+  const descricao = typeof formatarDescricaoRodadaConcursos_ === 'function'
+    ? formatarDescricaoRodadaConcursos_(iniNum, fimFinal)
+    : `${iniNum} a ${fimFinal}`;
 
-  if (!descricao && concursos.length > 0) {
-    descricao = concursos.length > 1
-      ? `Rodada Conc. ${concursos[0]} a ${concursos[concursos.length - 1]}`
-      : `Rodada Conc. ${concursos[0]}`;
-  }
-
-  const selects = [...document.querySelectorAll('.select-cota-admin')];
-  const participantes = selects
-    .map(s => ({ id_usuario: s.dataset.uid, nome_usuario: s.dataset.nome, fracao_cota: parseFloat(s.value) }))
-    .filter(p => p.fracao_cota > 0);
-
-  if (!descricao || valorTotal <= 0 || participantes.length === 0) {
-    showMsg('adminRodadaFeedback', 'Preencha descrição, valor total e cotas dos participantes.', 'err');
+  const participantes = obterParticipantesPadraoBolao_();
+  if (valorTotal <= 0 || participantes.length === 0) {
+    showMsg('adminRodadaFeedback', 'Informe o valor total e configure as cotas dos membros do bolão.', 'err');
     return;
   }
 
@@ -676,19 +663,20 @@ async function criarNovaRodada() {
       adminId: state.user.id_usuario,
       descricao,
       valorTotal,
-      concurso: concursos[0] || '',
-      concurso_inicio: concursos[0] || '',
-      concurso_fim: concursos.length ? concursos[concursos.length - 1] : '',
+      concurso: concursos[0],
+      concurso_inicio: concursos[0],
+      concurso_fim: concursos[concursos.length - 1],
       concursos,
       data_bilhete: dataBilhete,
       jogos: jogosValidos,
-      participantes
+      participantes,
+      agrupar_mesmo_intervalo: true
     });
     if (res.success) {
       limparFormularioRodada();
       fecharCadastroJogos();
       await carregarDashboard();
-      alert(res.message || 'Rodada e jogos cadastrados com sucesso!');
+      alert(res.message || `Rodada ${descricao} salva com sucesso!`);
     } else {
       showMsg('adminRodadaFeedback', res.message || 'Erro ao salvar rodada.', 'err');
     }
@@ -1246,11 +1234,17 @@ function abrirModalEditarRodada(idRodada) {
   if (!r) return;
 
   const concursos = obterConcursosDaRodadaLocal(r);
+  const concIniEdit = concursos[0] || r.concurso || '';
+  const concFimEdit = concursos.length ? concursos[concursos.length - 1] : (r.concurso_fim || concIniEdit);
   document.getElementById('editRodadaId').value = r.id_rodada;
-  document.getElementById('editRodadaDescricao').value = r.descricao || '';
-  document.getElementById('editRodadaConcurso').value = concursos[0] || r.concurso || '';
-  document.getElementById('editRodadaConcursoFim').value = concursos.length ? concursos[concursos.length - 1] : (r.concurso_fim || '');
-  document.getElementById('editRodadaDataBilhete').value = r.data_bilhete || '';
+  document.getElementById('editRodadaConcurso').value = concIniEdit;
+  document.getElementById('editRodadaConcursoFim').value = concFimEdit;
+  document.getElementById('editRodadaDescricao').value = typeof formatarDescricaoRodadaConcursos_ === 'function'
+    ? formatarDescricaoRodadaConcursos_(concIniEdit, concFimEdit, r.descricao || '')
+    : (r.descricao || '');
+  document.getElementById('editRodadaDataBilhete').value = typeof dataBRParaISO_ === 'function'
+    ? dataBRParaISO_(r.data_bilhete)
+    : (r.data_bilhete || '');
   document.getElementById('editRodadaValorTotal').value = Number(r.valor_total || 0).toFixed(2).replace('.', ',');
   document.getElementById('editRodadaStatus').value = String(r.status || 'ABERTA').toUpperCase();
   document.getElementById('editRodadaFeedback').innerHTML = '';
@@ -1297,6 +1291,16 @@ function fecharModalEditarRodada() {
   if (modal) modal.classList.add('hidden');
 }
 
+function atualizarDescricaoEdicaoRodada() {
+  const ini = document.getElementById('editRodadaConcurso')?.value || '';
+  const fim = document.getElementById('editRodadaConcursoFim')?.value || '';
+  const descEl = document.getElementById('editRodadaDescricao');
+  if (!descEl) return;
+  descEl.value = typeof formatarDescricaoRodadaConcursos_ === 'function'
+    ? formatarDescricaoRodadaConcursos_(ini, fim)
+    : (ini ? `${ini} a ${fim || ini}` : '');
+}
+
 function atualizarPreviewJogosEdicao() {
   sincronizarJogosBuilderParaTexto('editar');
 }
@@ -1335,10 +1339,14 @@ function recalcularPreviewEdicaoRodada() {
 
 async function salvarEdicaoRodada() {
   const idRodada = document.getElementById('editRodadaId').value;
-  const descricao = document.getElementById('editRodadaDescricao').value.trim();
   const concIniRaw = document.getElementById('editRodadaConcurso').value.trim();
   const concFimRaw = document.getElementById('editRodadaConcursoFim').value.trim();
-  const dataBilhete = document.getElementById('editRodadaDataBilhete').value.trim();
+  const descricaoInput = document.getElementById('editRodadaDescricao').value.trim();
+  const descricao = typeof formatarDescricaoRodadaConcursos_ === 'function'
+    ? formatarDescricaoRodadaConcursos_(concIniRaw, concFimRaw, descricaoInput)
+    : descricaoInput;
+  const dataBilheteRaw = document.getElementById('editRodadaDataBilhete').value.trim();
+  const dataBilhete = typeof dataISOParaBR_ === 'function' ? dataISOParaBR_(dataBilheteRaw) : dataBilheteRaw;
   const valorTotal = parseNumeroBR(document.getElementById('editRodadaValorTotal').value);
   const status = document.getElementById('editRodadaStatus').value;
 
@@ -1621,28 +1629,44 @@ window.addEventListener('keydown', e => {
 // =========================================================================
 let rodadaPagamentosAbertaId = '';
 
-function abrirModalPagamentosRodada(idRodada) {
+function abrirModalPagamentosRodada(idOuIds) {
   if (!usuarioEhAdminNoBolao()) return;
-  const r = (state.rodadas || []).find(item => String(item.id_rodada) === String(idRodada));
-  if (!r) return;
+  const ids = String(idOuIds || '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
+  if (ids.length === 0) return;
 
-  rodadaPagamentosAbertaId = String(r.id_rodada);
-  renderConteudoModalPagamentosRodada_(r);
+  const rodadasAlvo = (state.rodadas || []).filter(item => ids.includes(String(item.id_rodada)));
+  if (rodadasAlvo.length === 0) return;
+
+  rodadaPagamentosAbertaId = ids.join(',');
+  renderConteudoModalPagamentosRodada_(rodadasAlvo);
   document.getElementById('pagamentosRodadaModal')?.classList.remove('hidden');
 }
 
-function renderConteudoModalPagamentosRodada_(r) {
+function renderConteudoModalPagamentosRodada_(rodadasAlvo) {
+  const lista = Array.isArray(rodadasAlvo) ? rodadasAlvo : [rodadasAlvo];
   const titleEl = document.getElementById('pagRodadaModalTitle');
   const subEl = document.getElementById('pagRodadaModalSub');
   const bodyEl = document.getElementById('pagRodadaModalBody');
-  if (!bodyEl) return;
+  if (!bodyEl || lista.length === 0) return;
 
-  if (titleEl) titleEl.textContent = `💳 Pagamentos — ${r.descricao}`;
+  const principal = lista[0];
+  const titulo = typeof obterTituloPadraoRodada_ === 'function'
+    ? obterTituloPadraoRodada_(principal)
+    : (principal.descricao || principal.id_rodada);
+  const totalGasto = Number(lista.reduce((acc, r) => acc + parseNumeroBR(r.valor_total), 0).toFixed(2));
+
+  if (titleEl) titleEl.textContent = `💳 Pagamentos — ${titulo}`;
   if (subEl) {
-    subEl.textContent = `Total: ${formatBRL(r.valor_total)} • ${r.total_cotas} cota(s) (${formatBRL(r.valor_cota)} por cota)`;
+    subEl.textContent = lista.length > 1
+      ? `Total acumulado: ${formatBRL(totalGasto)} (${lista.length} lançamentos agrupados)`
+      : `Total: ${formatBRL(totalGasto)} • ${principal.total_cotas} cota(s) (${formatBRL(principal.valor_cota)} por cota)`;
   }
 
-  const parts = (state.participacoes || []).filter(p => String(p.id_rodada) === String(r.id_rodada));
+  const idsSet = new Set(lista.map(r => String(r.id_rodada)));
+  const parts = (state.participacoes || []).filter(p => idsSet.has(String(p.id_rodada)));
   if (parts.length === 0) {
     bodyEl.innerHTML = '<div class="muted">Nenhuma participação registrada nesta rodada.</div>';
     return;
@@ -1693,8 +1717,9 @@ function renderConteudoModalPagamentosRodada_(r) {
 function atualizarModalPagamentosRodadaSeAberto() {
   const modal = document.getElementById('pagamentosRodadaModal');
   if (!modal || modal.classList.contains('hidden') || !rodadaPagamentosAbertaId) return;
-  const r = (state.rodadas || []).find(item => String(item.id_rodada) === String(rodadaPagamentosAbertaId));
-  if (r) renderConteudoModalPagamentosRodada_(r);
+  const ids = rodadaPagamentosAbertaId.split(',').map(s => s.trim()).filter(Boolean);
+  const rodadasAlvo = (state.rodadas || []).filter(item => ids.includes(String(item.id_rodada)));
+  if (rodadasAlvo.length > 0) renderConteudoModalPagamentosRodada_(rodadasAlvo);
   else fecharModalPagamentosRodada();
 }
 
