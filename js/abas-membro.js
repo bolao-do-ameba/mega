@@ -144,25 +144,78 @@ function renderMinhasPendencias() {
   );
 
   if (minhas.length === 0) {
-    container.innerHTML = `<div class="alert alert-ok">Tudo em dia! 🎉</div>`;
+    container.innerHTML = `<div class="alert alert-ok">Tudo em dia! 🎉 Se quiser adiantar um valor para as próximas rodadas, toque em <strong>＋ Pagar / Crédito</strong> acima.</div>`;
     return;
   }
 
   container.innerHTML = minhas.map(p => {
     const rodada = state.rodadas.find(r => r.id_rodada === p.id_rodada);
     const saldo = Number((parseValorMembro_(p.valor_devido) - parseValorMembro_(p.valor_pago || 0)).toFixed(2));
-    const dispConc = rodada ? obterDisplayConcursoRodada(rodada) : '';
-    const extraConc = dispConc ? ` • Conc. ${escapeHtml(dispConc)}` : '';
+    const titulo = rodada
+      ? (typeof obterTituloPadraoRodada_ === 'function' ? obterTituloPadraoRodada_(rodada) : rodada.descricao)
+      : p.id_rodada;
 
     return `
       <div class="list-item row-between">
         <div>
-          <strong>${rodada ? escapeHtml(rodada.descricao) : p.id_rodada}</strong>
-          <div class="muted">Cota: ${p.fracao_cota} • Devido: ${formatBRL(p.valor_devido)} • Pago: ${formatBRL(p.valor_pago || 0)}${extraConc}</div>
+          <strong>Rodada ${escapeHtml(titulo)}</strong>
+          <div class="muted">Cota: ${String(p.fracao_cota).replace('.', ',')} • Devido: ${formatBRL(p.valor_devido)} • Pago: ${formatBRL(p.valor_pago || 0)}</div>
         </div>
         <div class="toolbar-inline">
           <span class="badge badge-red">Falta ${formatBRL(saldo)}</span>
-          <button class="btn-primary btn-sm" onclick="abrirLeitor('${p.id_participacao}')">Anexar</button>
+          <button class="btn-primary btn-sm" onclick="abrirLeitor('${p.id_participacao}')">Pagar</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function renderMeusCreditos() {
+  const banner = document.getElementById('meuCreditoBox');
+  const valEl = document.getElementById('meuCreditoValor');
+  const cardHist = document.getElementById('boxMeusCreditos');
+  const listaEl = document.getElementById('listaMeusCreditos');
+  if (!state.user) return;
+
+  const meuUid = String(state.user.id_usuario || '').trim();
+  const meusCreditos = (Array.isArray(state.creditos) ? state.creditos : []).filter(c =>
+    String(c.id_usuario || '').trim() === meuUid
+  );
+
+  const saldoDisp = Number(state.meuCreditoDisponivel || 0);
+  if (valEl) valEl.textContent = formatBRL(saldoDisp);
+  if (banner) banner.classList.toggle('hidden', saldoDisp <= 0);
+
+  if (!cardHist || !listaEl) return;
+  if (meusCreditos.length === 0) {
+    cardHist.classList.add('hidden');
+    listaEl.innerHTML = '';
+    return;
+  }
+
+  cardHist.classList.remove('hidden');
+  listaEl.innerHTML = meusCreditos.map(c => {
+    const total = parseValorMembro_(c.valor_original);
+    const disp = parseValorMembro_(c.valor_disponivel);
+    const badge = disp > 0
+      ? `<span class="badge badge-green">Disp. ${formatBRL(disp)}</span>`
+      : `<span class="badge badge-blue">Usado</span>`;
+    const link = String(c.link_comprovante || '').trim();
+    const docHtml = link
+      ? `<a href="${link}" target="_blank" rel="noopener noreferrer" title="Ver comprovante" class="doc-link">📄</a>`
+      : '';
+    const obs = String(c.observacao || '').trim();
+    const metodo = String(c.metodo || 'MANUAL').toUpperCase();
+
+    return `
+      <div class="list-item row-between">
+        <div>
+          <strong>${formatBRL(total)}</strong> <span class="muted">(${escapeHtml(c.data_hora || '-')})</span>
+          <div class="muted">${escapeHtml(obs || (metodo === 'OCR' ? 'Crédito via comprovante Pix' : 'Crédito cadastrado manualmente'))}</div>
+        </div>
+        <div class="toolbar-inline" style="gap:6px;">
+          ${docHtml}
+          ${badge}
         </div>
       </div>
     `;
@@ -229,7 +282,7 @@ function renderJogosPorConcurso() {
       jogos.forEach(dezenas => {
         grupos[conc].itens.push({
           idRodada: r.id_rodada,
-          rodadaDescricao: r.descricao,
+          rodadaDescricao: typeof obterTituloPadraoRodada_ === 'function' ? obterTituloPadraoRodada_(r) : r.descricao,
           dataBilhete: r.data_bilhete || '',
           concDisplay,
           ehTeimosinha: concursosDaRodada.length > 1,
@@ -338,18 +391,65 @@ function renderJogosPorConcurso() {
   }).join('');
 }
 
-function montarBlocoJogosConferencia(rodada) {
-  const jogos = Array.isArray(rodada.jogos) ? rodada.jogos : [];
-  if (jogos.length === 0) return '';
+function agruparRodadasPorIntervalo_() {
+  const ordem = [];
+  const mapa = {};
 
-  const concursos = obterConcursosDaRodadaLocal(rodada);
+  (state.rodadas || []).forEach(r => {
+    const chave = typeof obterChaveAgrupamentoRodada_ === 'function'
+      ? obterChaveAgrupamentoRodada_(r)
+      : ('id_' + String(r.id_rodada || ''));
+
+    if (!mapa[chave]) {
+      const concursos = obterConcursosDaRodadaLocal(r);
+      const titulo = typeof obterTituloPadraoRodada_ === 'function'
+        ? obterTituloPadraoRodada_(r)
+        : String(r.descricao || r.id_rodada || 'Rodada');
+
+      mapa[chave] = {
+        chave,
+        titulo,
+        concursos,
+        data_bilhete: r.data_bilhete || '',
+        valor_total: 0,
+        jogos: [],
+        rodadas: [],
+        idsRodadas: [],
+        principalId: r.id_rodada
+      };
+      ordem.push(mapa[chave]);
+    }
+
+    const g = mapa[chave];
+    g.rodadas.push(r);
+    g.idsRodadas.push(String(r.id_rodada));
+    g.valor_total = Number((g.valor_total + parseValorMembro_(r.valor_total)).toFixed(2));
+    if (!g.data_bilhete && r.data_bilhete) g.data_bilhete = r.data_bilhete;
+
+    const jogosR = Array.isArray(r.jogos) ? r.jogos : [];
+    jogosR.forEach(j => g.jogos.push(j));
+  });
+
+  return ordem;
+}
+
+function montarBlocoJogosConferencia(rodadaOuGrupo) {
+  const jogos = Array.isArray(rodadaOuGrupo.jogos) ? rodadaOuGrupo.jogos : [];
+  if (jogos.length === 0) {
+    return '<div class="muted">Sem dezenas cadastradas nesta rodada.</div>';
+  }
+
+  const concursos = Array.isArray(rodadaOuGrupo.concursos) && rodadaOuGrupo.concursos.length > 0
+    ? rodadaOuGrupo.concursos
+    : obterConcursosDaRodadaLocal(rodadaOuGrupo);
+
   const resultadosDaRodada = concursos
-    .map(c => state.resultados.find(res => String(res.concurso).trim() === c))
+    .map(c => state.resultados.find(res => String(res.concurso).trim() === String(c).trim()))
     .filter(Boolean);
 
   if (resultadosDaRodada.length === 0) {
     const conf = conferirListaJogos(jogos, null);
-    const linhas = conf.itens.map((c, idx) => `
+    return conf.itens.map((c, idx) => `
       <div class="jogo-row">
         <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
           <span class="muted" style="min-width:48px;">Jogo ${idx + 1}</span>
@@ -358,30 +458,10 @@ function montarBlocoJogosConferencia(rodada) {
         <div><span class="badge badge-blue">Aguardando</span></div>
       </div>
     `).join('');
-
-    const disp = obterDisplayConcursoRodada(rodada);
-    const resumo = `🎱 ${jogos.length} jogo(s)${disp ? ` — Aguardando ${disp}` : ''}`;
-
-    return `
-      <details style="margin-top:10px; border-top:1px solid var(--border); padding-top:8px;">
-        <summary>${resumo}</summary>
-        <div style="margin-top:8px;">${linhas}</div>
-      </details>
-    `;
   }
 
-  let totSenas = 0;
-  let totQuinas = 0;
-  let totQuadras = 0;
-  let maxGeral = 0;
-
-  const blocosPorConcurso = resultadosDaRodada.map(res => {
+  const blocosPorConcurso = resultadosDaRodada.map((res, rIdx) => {
     const conf = conferirListaJogos(jogos, res);
-    totSenas += conf.senas;
-    totQuinas += conf.quinas;
-    totQuadras += conf.quadras;
-    if (conf.maxAcertos > maxGeral) maxGeral = conf.maxAcertos;
-
     const linhas = conf.itens.map((c, idx) => `
       <div class="jogo-row ${c.rowClass}">
         <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
@@ -393,7 +473,7 @@ function montarBlocoJogosConferencia(rodada) {
     `).join('');
 
     return `
-      <div style="margin-top:10px;">
+      <div style="margin-top:${rIdx === 0 ? '0' : '12px'};">
         <div class="muted" style="margin-bottom:6px;">
           Concurso <strong>${res.concurso}</strong> (${res.data_apuracao || '-'}): <strong>${res.dezenas.join(' - ')}</strong>
         </div>
@@ -402,25 +482,12 @@ function montarBlocoJogosConferencia(rodada) {
     `;
   }).join('');
 
-  const pendentes = concursos.filter(c => !resultadosDaRodada.some(r => String(r.concurso).trim() === c));
+  const pendentes = concursos.filter(c => !resultadosDaRodada.some(r => String(r.concurso).trim() === String(c).trim()));
   const avisoPendentes = pendentes.length > 0
     ? `<div class="muted" style="margin-top:8px;">Aguardando sorteio: ${pendentes.join(', ')}</div>`
     : '';
 
-  let resumoTopo = `🎱 ${jogos.length} jogo(s)`;
-  if (totSenas > 0) resumoTopo += ` — 🎉 ${totSenas} SENA(S)`;
-  else if (totQuinas > 0) resumoTopo += ` — 🏆 ${totQuinas} QUINA(S)`;
-  else if (totQuadras > 0) resumoTopo += ` — 🍀 ${totQuadras} QUADRA(S)`;
-  else resumoTopo += ` — Máx. ${maxGeral} acerto(s)`;
-  if (concursos.length > 1) resumoTopo += ` (${resultadosDaRodada.length}/${concursos.length} apurados)`;
-
-  return `
-    <details open style="margin-top:10px; border-top:1px solid var(--border); padding-top:8px;">
-      <summary>${resumoTopo}</summary>
-      ${blocosPorConcurso}
-      ${avisoPendentes}
-    </details>
-  `;
+  return `${blocosPorConcurso}${avisoPendentes}`;
 }
 
 function renderRodadas() {
@@ -432,46 +499,43 @@ function renderRodadas() {
   }
 
   const isAdmin = usuarioEhAdminNoBolao();
+  const grupos = agruparRodadasPorIntervalo_();
 
-  container.innerHTML = state.rodadas.map((r, rIdx) => {
-    const jogos = Array.isArray(r.jogos) ? r.jogos : [];
-    const dispConc = obterDisplayConcursoRodada(r);
-    const tagConcurso = dispConc ? `<span class="badge badge-blue">Conc. ${escapeHtml(dispConc)}</span>` : '';
-    const tagDataBilhete = r.data_bilhete ? `<span class="badge badge-green">📅 ${escapeHtml(r.data_bilhete)}</span>` : '';
-    const blocoJogos = montarBlocoJogosConferencia(r);
+  container.innerHTML = grupos.map((g, gIdx) => {
+    const tagDataBilhete = g.data_bilhete ? `<span class="badge badge-green">📅 ${escapeHtml(g.data_bilhete)}</span>` : '';
+    const blocoJogos = montarBlocoJogosConferencia(g);
 
-    const parts = state.participacoes.filter(p => p.id_rodada === r.id_rodada);
+    const idsSet = new Set(g.idsRodadas);
+    const parts = state.participacoes.filter(p => idsSet.has(String(p.id_rodada)));
     const pendentesCount = parts.filter(p => (parseValorMembro_(p.valor_devido) - parseValorMembro_(p.valor_pago)) > 0).length;
-    const badgePagAdmin = isAdmin
-      ? `<button type="button" class="btn-secondary btn-sm" onclick="abrirModalPagamentosRodada('${escapeHtml(r.id_rodada)}')">💳 Pagamentos${pendentesCount > 0 ? ` (${pendentesCount})` : ''}</button>`
-      : '';
+    const idsParam = escapeHtml(g.idsRodadas.join(','));
+    const principalEsc = escapeHtml(g.principalId);
 
     const botoesRodadaAdmin = isAdmin
-      ? `<div class="toolbar-inline" style="gap:6px;">
-          ${badgePagAdmin}
-          <button type="button" class="btn-secondary btn-sm" onclick="abrirModalEditarRodada('${escapeHtml(r.id_rodada)}')">✏️ Editar</button>
-          <button type="button" class="btn-danger btn-sm" onclick="excluirRodadaAdmin('${escapeHtml(r.id_rodada)}')" aria-label="Excluir rodada">🗑️</button>
+      ? `<div class="toolbar-inline" style="gap:6px;" onclick="event.stopPropagation()">
+          <button type="button" class="btn-secondary icon-action-btn" onclick="event.preventDefault(); event.stopPropagation(); abrirModalPagamentosRodada('${idsParam}')">💳${pendentesCount > 0 ? ` ${pendentesCount}` : ''}</button>
+          <button type="button" class="btn-secondary icon-action-btn" title="Editar rodada" onclick="event.preventDefault(); event.stopPropagation(); abrirModalEditarRodada('${principalEsc}')">✏️</button>
+          <button type="button" class="btn-danger icon-action-btn" title="Excluir rodada" onclick="event.preventDefault(); event.stopPropagation(); excluirRodadaAdmin('${principalEsc}')" aria-label="Excluir rodada">🗑️</button>
         </div>`
       : '';
 
-    const metaResumo = [
-      r.data_criacao || '',
-      `Total: ${formatBRL(r.valor_total)}`,
-      `${jogos.length} jogo${jogos.length === 1 ? '' : 's'}`,
-      `${r.total_cotas} cota${Number(r.total_cotas) === 1 ? '' : 's'}`
-    ].filter(Boolean).join(' • ');
-
     return `
-      <div class="list-item">
-        <div class="row-between" style="margin-bottom:4px;">
-          <div>
-            <strong>${escapeHtml(r.descricao)}</strong> ${tagConcurso} ${tagDataBilhete}
-            <div class="muted">${metaResumo}</div>
+      <details class="concurso-accordion" ${gIdx === 0 ? 'open' : ''}>
+        <summary>
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <span class="concurso-chevron">▸</span>
+            <strong>${escapeHtml(g.titulo)}</strong>
+            ${tagDataBilhete}
           </div>
-          ${botoesRodadaAdmin}
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <span class="badge-gasto-rodada">${formatBRL(g.valor_total)}</span>
+            ${botoesRodadaAdmin}
+          </div>
+        </summary>
+        <div class="concurso-body">
+          ${blocoJogos}
         </div>
-        ${blocoJogos || '<div class="muted" style="margin-top:6px;">Sem dezenas cadastradas nesta rodada.</div>'}
-      </div>
+      </details>
     `;
   }).join('');
 }
@@ -1002,6 +1066,10 @@ function renderMinhasTransferencias() {
       <div class="kpi-value" style="color:${totalSaldo > 0 ? '#f87171' : '#34d399'};">${formatBRL(totalSaldo)}</div>
     </div>
     <div class="kpi-box">
+      <div class="kpi-label">Crédito</div>
+      <div class="kpi-value" style="color:#34d399;">${formatBRL(state.meuCreditoDisponivel || 0)}</div>
+    </div>
+    <div class="kpi-box">
       <div class="kpi-label">Comprovantes</div>
       <div class="kpi-value">${totalDocs}</div>
     </div>
@@ -1039,9 +1107,8 @@ function renderMinhasTransferencias() {
           : `<span class="muted">-</span>`);
 
     const dataExib = p.data_pagamento || (rodada ? (rodada.data_bilhete || rodada.data_criacao) : '-');
-    const dispConc = rodada ? obterDisplayConcursoRodada(rodada) : '';
     const tituloRodada = rodada
-      ? `${escapeHtml(rodada.descricao)}${dispConc ? ` <span class="muted">(#${escapeHtml(dispConc)})</span>` : ''}`
+      ? escapeHtml(typeof obterTituloPadraoRodada_ === 'function' ? obterTituloPadraoRodada_(rodada) : rodada.descricao)
       : p.id_rodada;
 
     return `
