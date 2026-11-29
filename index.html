@@ -13,7 +13,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Bolão Ameba" />
 
-  <link rel="stylesheet" href="./css/styles.css?v=9" />
+  <link rel="stylesheet" href="./css/styles.css?v=10" />
 
   <script src="./config.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
@@ -431,17 +431,16 @@
         <div id="adminRodadaFeedback"></div>
       </div>
 
-      <!-- BLOCO JOGOS POR CONCURSO -->
+      <!-- BLOCO CONCURSOS -->
       <div id="cardJogosConcursos" class="card">
         <div class="row-between" style="margin-bottom:12px;">
           <div class="card-title-row" style="margin-bottom:0;">
-            <h2 style="margin:0;">🎟️ Jogos por Concurso</h2>
-            <button type="button" class="info-btn" onclick="abrirInfoModal('jogos')" aria-label="Informações sobre jogos por concurso">i</button>
+            <h2 style="margin:0;">🎟️ Concursos</h2>
+            <button type="button" class="info-btn" onclick="abrirInfoModal('jogos')" aria-label="Informações sobre concursos">i</button>
           </div>
-          <div class="toolbar-inline">
-            <button id="btnOrdemConcursos" class="btn-secondary btn-sm" onclick="alternarOrdemConcursos()">⇅ Maior → Menor</button>
-            <button class="btn-secondary btn-sm" onclick="toggleTodosConcursos(true)">Expandir</button>
-            <button class="btn-secondary btn-sm" onclick="toggleTodosConcursos(false)">Retrair</button>
+          <div class="toolbar-inline" style="gap:6px;">
+            <button type="button" class="btn-secondary btn-sm btn-expand-toggle" onclick="toggleTodosConcursos(true)" aria-label="Expandir todos os concursos" title="Expandir todos">+</button>
+            <button type="button" class="btn-secondary btn-sm btn-expand-toggle" onclick="toggleTodosConcursos(false)" aria-label="Retrair todos os concursos" title="Retrair todos">−</button>
           </div>
         </div>
         <div id="listaJogosPorConcurso"></div>
@@ -859,6 +858,7 @@
     </div>
 
     <input id="editRodadaId" type="hidden" />
+    <input id="editRodadaIdsGrupo" type="hidden" />
 
     <div class="grid-3">
       <div>
@@ -901,6 +901,7 @@
     <div id="editRodadaJogosInfo" class="muted" style="margin-top:6px;">0 jogos</div>
 
     <h3 style="margin-top:14px;">Participantes & Cotas</h3>
+    <div class="muted" style="font-size:0.76rem; margin:-4px 0 8px;">A cota editada aqui vale para todos os jogos desta rodada.</div>
     <div id="editRodadaParticipantesList"></div>
 
     <div class="summary-strip">
@@ -913,7 +914,7 @@
     <div id="editRodadaFeedback"></div>
 
     <div class="toolbar-inline" style="margin-top:14px; justify-content:space-between;">
-      <button type="button" class="btn-danger btn-sm" onclick="excluirRodadaAdmin(document.getElementById('editRodadaId').value)">🗑️ Excluir</button>
+      <button type="button" class="btn-danger btn-sm" onclick="excluirRodadaAdmin(document.getElementById('editRodadaIdsGrupo').value || document.getElementById('editRodadaId').value)">🗑️ Excluir</button>
       <div class="toolbar-inline">
         <button type="button" class="btn-secondary btn-sm" onclick="fecharModalEditarRodada()">Cancelar</button>
         <button id="btnSalvarEdicaoRodada" type="button" class="btn-primary btn-sm" onclick="salvarEdicaoRodada()">Salvar</button>
@@ -1134,12 +1135,12 @@
 </div>
 
 <!-- MÓDULOS JAVASCRIPT (CARREGADOS EM ORDEM) -->
-<script src="./js/core.js?v=9"></script>
-<script src="./js/convite.js?v=9"></script>
-<script src="./js/ocr-pix.js?v=9"></script>
-<script src="./js/ocr-bilhete.js?v=9"></script>
-<script src="./js/abas-membro.js?v=9"></script>
-<script src="./js/abas-admin.js?v=9"></script>
-<script src="./js/tour.js?v=9"></script>
+<script src="./js/core.js?v=10"></script>
+<script src="./js/convite.js?v=10"></script>
+<script src="./js/ocr-pix.js?v=10"></script>
+<script src="./js/ocr-bilhete.js?v=10"></script>
+<script src="./js/abas-membro.js?v=10"></script>
+<script src="./js/abas-admin.js?v=10"></script>
+<script src="./js/tour.js?v=10"></script>
 </body>
 </html>
