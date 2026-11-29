@@ -1228,37 +1228,93 @@ async function executarGerenciamentoMembroNoBolao(bolaoIdEnc, uidEnc, acao, pape
 // =========================================================================
 // MODAIS DE EDIÇÃO ADMIN — CONCURSOS, JOGOS (MULTI-SELEÇÃO 01-60) E PAGAMENTOS
 // =========================================================================
-function abrirModalEditarRodada(idRodada) {
-  if (!usuarioEhAdminNoBolao()) return;
-  const r = state.rodadas.find(item => String(item.id_rodada) === String(idRodada));
-  if (!r) return;
+function obterRodadasDoGrupoEdicao_(idOuIds) {
+  const idsInformados = String(idOuIds || '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
+  if (idsInformados.length === 0) return [];
 
-  const concursos = obterConcursosDaRodadaLocal(r);
-  const concIniEdit = concursos[0] || r.concurso || '';
-  const concFimEdit = concursos.length ? concursos[concursos.length - 1] : (r.concurso_fim || concIniEdit);
-  document.getElementById('editRodadaId').value = r.id_rodada;
+  const todas = Array.isArray(state.rodadas) ? state.rodadas : [];
+  const encontradas = todas.filter(r => idsInformados.includes(String(r.id_rodada)));
+  if (encontradas.length === 0) return [];
+
+  // Garante que se existir qualquer outra rodada com o mesmo intervalo de concursos,
+  // ela também entre no grupo para que a edição de cota valha para TODOS os jogos da rodada.
+  const chaves = new Set(
+    encontradas.map(r => (typeof obterChaveAgrupamentoRodada_ === 'function'
+      ? obterChaveAgrupamentoRodada_(r)
+      : ('id_' + String(r.id_rodada || ''))))
+  );
+
+  const grupoCompleto = todas.filter(r => {
+    const id = String(r.id_rodada);
+    if (idsInformados.includes(id)) return true;
+    const ch = typeof obterChaveAgrupamentoRodada_ === 'function'
+      ? obterChaveAgrupamentoRodada_(r)
+      : ('id_' + id);
+    return chaves.has(ch);
+  });
+
+  return grupoCompleto.length > 0 ? grupoCompleto : encontradas;
+}
+
+function abrirModalEditarRodada(idOuIds) {
+  if (!usuarioEhAdminNoBolao()) return;
+  const grupo = obterRodadasDoGrupoEdicao_(idOuIds);
+  if (grupo.length === 0) return;
+
+  const principal = grupo[0];
+  const idsGrupo = grupo.map(r => String(r.id_rodada));
+  const idsSet = new Set(idsGrupo);
+
+  const concursos = obterConcursosDaRodadaLocal(principal);
+  const concIniEdit = concursos[0] || principal.concurso || '';
+  const concFimEdit = concursos.length ? concursos[concursos.length - 1] : (principal.concurso_fim || concIniEdit);
+
+  const valorTotalGrupo = Number(
+    grupo.reduce((acc, r) => acc + parseNumeroBR(r.valor_total), 0).toFixed(2)
+  );
+  const dataBilheteGrupo = (grupo.find(r => String(r.data_bilhete || '').trim()) || principal).data_bilhete || '';
+
+  const jogosCombinados = [];
+  grupo.forEach(r => {
+    if (Array.isArray(r.jogos)) {
+      r.jogos.forEach(j => jogosCombinados.push(j));
+    }
+  });
+
+  document.getElementById('editRodadaId').value = principal.id_rodada;
+  const idsGrupoEl = document.getElementById('editRodadaIdsGrupo');
+  if (idsGrupoEl) idsGrupoEl.value = idsGrupo.join(',');
+
   document.getElementById('editRodadaConcurso').value = concIniEdit;
   document.getElementById('editRodadaConcursoFim').value = concFimEdit;
   document.getElementById('editRodadaDescricao').value = typeof formatarDescricaoRodadaConcursos_ === 'function'
-    ? formatarDescricaoRodadaConcursos_(concIniEdit, concFimEdit, r.descricao || '')
-    : (r.descricao || '');
+    ? formatarDescricaoRodadaConcursos_(concIniEdit, concFimEdit, principal.descricao || '')
+    : (principal.descricao || '');
   document.getElementById('editRodadaDataBilhete').value = typeof dataBRParaISO_ === 'function'
-    ? dataBRParaISO_(r.data_bilhete)
-    : (r.data_bilhete || '');
-  document.getElementById('editRodadaValorTotal').value = Number(r.valor_total || 0).toFixed(2).replace('.', ',');
-  document.getElementById('editRodadaStatus').value = String(r.status || 'ABERTA').toUpperCase();
+    ? dataBRParaISO_(dataBilheteGrupo)
+    : dataBilheteGrupo;
+  document.getElementById('editRodadaValorTotal').value = valorTotalGrupo.toFixed(2).replace('.', ',');
+  document.getElementById('editRodadaStatus').value = String(principal.status || 'ABERTA').toUpperCase();
   document.getElementById('editRodadaFeedback').innerHTML = '';
 
-  const jogosExistentes = Array.isArray(r.jogos) ? r.jogos : [];
-  importarJogosNoBuilder('editar', jogosExistentes, true);
+  importarJogosNoBuilder('editar', jogosCombinados, true);
 
-  const partsDaRodada = state.participacoes.filter(p => String(p.id_rodada) === String(r.id_rodada));
+  const partsDoGrupo = (state.participacoes || []).filter(p => idsSet.has(String(p.id_rodada)));
   const mapaCotas = {};
-  partsDaRodada.forEach(p => { mapaCotas[String(p.id_usuario)] = String(p.fracao_cota); });
+  // Preenche primeiro com todas as participações do grupo e prioriza a cota da rodada principal
+  partsDoGrupo.forEach(p => {
+    const uid = String(p.id_usuario);
+    if (mapaCotas[uid] === undefined || String(p.id_rodada) === String(principal.id_rodada)) {
+      mapaCotas[uid] = String(p.fracao_cota);
+    }
+  });
 
   const usuariosCombinados = [...state.usuarios];
   const idsPresentes = new Set(usuariosCombinados.map(u => String(u.id_usuario)));
-  partsDaRodada.forEach(p => {
+  partsDoGrupo.forEach(p => {
     const uid = String(p.id_usuario);
     if (!idsPresentes.has(uid)) {
       idsPresentes.add(uid);
@@ -1269,7 +1325,7 @@ function abrirModalEditarRodada(idRodada) {
   const listaEl = document.getElementById('editRodadaParticipantesList');
   listaEl.innerHTML = usuariosCombinados.map(u => {
     const valAtual = mapaCotas[String(u.id_usuario)] || '0';
-    const opcoes = ['0', '0.5', '1', '1.5', '2', '3'];
+    const opcoes = ['0', '0.5', '1', '1.5', '2', '2.5', '3'];
     if (!opcoes.includes(valAtual)) opcoes.push(valAtual);
     return `
       <div class="cota-row">
@@ -1339,6 +1395,12 @@ function recalcularPreviewEdicaoRodada() {
 
 async function salvarEdicaoRodada() {
   const idRodada = document.getElementById('editRodadaId').value;
+  const idsGrupoRaw = document.getElementById('editRodadaIdsGrupo')?.value || idRodada;
+  const idsGrupo = String(idsGrupoRaw || '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
+
   const concIniRaw = document.getElementById('editRodadaConcurso').value.trim();
   const concFimRaw = document.getElementById('editRodadaConcursoFim').value.trim();
   const descricaoInput = document.getElementById('editRodadaDescricao').value.trim();
@@ -1384,6 +1446,7 @@ async function salvarEdicaoRodada() {
     const res = await apiPost({
       action: 'editarRodada',
       id_rodada: idRodada,
+      ids_grupo: idsGrupo,
       descricao,
       valorTotal,
       status,
@@ -1395,9 +1458,10 @@ async function salvarEdicaoRodada() {
       jogos: jogosValidos,
       participantes
     });
-    if (!res.success) throw new Error(res.message || 'Erro ao salvar concurso.');
+    if (!res.success) throw new Error(res.message || 'Erro ao salvar rodada.');
     fecharModalEditarRodada();
     await carregarDashboard();
+    atualizarModalPagamentosRodadaSeAberto();
   } catch (err) {
     showMsg('editRodadaFeedback', err.message || String(err), 'err');
   } finally {
@@ -1406,13 +1470,23 @@ async function salvarEdicaoRodada() {
   }
 }
 
-async function excluirRodadaAdmin(idRodada) {
-  if (!idRodada) return;
-  if (!confirm('Excluir este concurso, seus jogos e todas as participações vinculadas? Esta ação não pode ser desfeita.')) return;
+async function excluirRodadaAdmin(idOuIds) {
+  const idsGrupo = String(idOuIds || '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
+  if (idsGrupo.length === 0) return;
+
+  if (!confirm('Excluir esta rodada, todos os seus jogos e participações vinculadas? Esta ação não pode ser desfeita.')) return;
   try {
-    const res = await apiPost({ action: 'excluirRodada', id_rodada: idRodada });
-    if (!res.success) throw new Error(res.message || 'Erro ao excluir concurso.');
+    const res = await apiPost({
+      action: 'excluirRodada',
+      id_rodada: idsGrupo[0],
+      ids_grupo: idsGrupo
+    });
+    if (!res.success) throw new Error(res.message || 'Erro ao excluir rodada.');
     fecharModalEditarRodada();
+    fecharModalPagamentosRodada();
     await carregarDashboard();
   } catch (err) {
     alert(err.message || String(err));
