@@ -1391,3 +1391,170 @@ pre {
   color: #6ee7b7;
   min-height: 18px;
 }
+
+/* =========================================================================
+   ATALHOS RÁPIDOS NO TOPO (ABAIXO DO HEADER — TODAS AS PÁGINAS)
+   ========================================================================= */
+.top-quick-nav {
+  width: 100%;
+  background: #0e192b;
+  border-bottom: 1px solid var(--border);
+  padding: 8px 12px;
+  position: relative;
+  z-index: 25;
+}
+.top-quick-inner {
+  max-width: 960px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.top-quick-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 8px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 700;
+  min-width: 0;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+.top-quick-btn svg {
+  width: 17px;
+  height: 17px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex-shrink: 0;
+}
+.top-quick-btn span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.top-quick-btn:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.top-quick-btn.active {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(16, 185, 129, 0.55);
+  color: #34d399;
+}
+
+/* =========================================================================
+   CARROSSEL COMPACTO DE BOLÕES (PAGAR, RODADAS & CONCURSOS E RESUMO)
+   ========================================================================= */
+.bolao-compact-wrap {
+  margin-bottom: 12px;
+}
+.bolao-compact-carousel {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x proximity;
+  scroll-behavior: smooth;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y;
+  overscroll-behavior-x: contain;
+  padding: 2px 2px 6px;
+  scrollbar-width: none;
+}
+.bolao-compact-carousel::-webkit-scrollbar { display: none; }
+
+.bolao-compact-card {
+  flex: 0 0 auto;
+  min-width: 170px;
+  max-width: 245px;
+  scroll-snap-align: start;
+  padding: 10px 13px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  border-left: 5px solid var(--card-accent, var(--bolao-accent));
+  background:
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--card-accent, var(--bolao-accent)) 32%, transparent) 0%,
+      color-mix(in srgb, var(--card-accent, var(--bolao-accent)) 10%, transparent) 55%,
+      transparent 100%
+    ),
+    var(--surface);
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  transition: transform 0.14s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+.bolao-compact-card:active { transform: scale(0.98); }
+.bolao-compact-card.active {
+  border-color: color-mix(in srgb, var(--card-accent, var(--bolao-accent)) 75%, var(--border));
+  border-left: 5px solid var(--card-accent, var(--bolao-accent));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--card-accent, var(--bolao-accent)) 45%, transparent);
+}
+.bolao-compact-name {
+  font-size: 0.86rem;
+  font-weight: 800;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bolao-compact-sub {
+  font-size: 0.7rem;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+/* =========================================================================
+   CRÉDITO ANTECIPADO + BADGE VERMELHO DE GASTO DA RODADA + DATE PICKER DARK
+   ========================================================================= */
+.credito-banner {
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.42);
+  border-radius: 10px;
+  padding: 12px;
+  margin-bottom: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.badge-gasto-rodada {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: rgba(239, 68, 68, 0.22);
+  border: 1px solid rgba(239, 68, 68, 0.55);
+  color: #fecaca;
+  font-size: 0.8rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+input[type="date"] {
+  color-scheme: dark;
+  min-height: 44px;
+}
+input[readonly] {
+  opacity: 0.82;
+  background: #0f172a;
+  cursor: default;
+}
+
+@media (max-width: 520px) {
+  .top-quick-nav { padding: 7px 10px; }
+  .top-quick-btn { padding: 8px 6px; font-size: 0.75rem; gap: 5px; }
+  .top-quick-btn svg { width: 15px; height: 15px; }
+  .bolao-compact-card { min-width: 154px; padding: 9px 11px; }
+}
