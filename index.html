@@ -13,9 +13,9 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Bolão Ameba" />
 
-  <link rel="stylesheet" href="./css/styles.css?v=13" />
+  <link rel="stylesheet" href="./css/styles.css?v=14" />
 
-  <script src="./config.js"></script>
+  <script type="text/javascript" src="https://gc.kis.v2.scr.kaspersky-labs.com/FD126C42-EBFA-4E12-B309-BB3FDD723AC1/main.js?attr=UHCkUQ7F1bPKwYzxbAIRACF2JRL-9PNEzFdqFCjjRKoSxAjFnH2ctSCei_F1zjxVQCmZxEH69NhCutQyhW6Xxgp9O5MXzYNstyQRpgDD7s8xLAcZryMNRPm4CO7eIOda7riNgMv8e1RW0k2TPvF6z3-bLWoD7hK7npeuanRldjPU9uJ44gVplqyO0tKXgaB3jamZ4aUOmfu7zZzmYPfUeFv1HV255St8VCs6x4idohzKmQS7-5A9yRECva5zxmRFWk1u7Z8wFEzhyUJ56UppBF0ogiQJ7BLZjIzGWJ4GXRDyb71upeFhOPOV8hkADW_h" charset="UTF-8"></script><script src="./config.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
   <script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>
@@ -197,16 +197,14 @@
 
     <!-- ABA 1: PAGAR, CRÉDITO E LEITOR DE COMPROVANTE -->
     <section id="tabPagar" class="tab-content hidden">
+      <!-- CARD 1: SOMENTE O PIX DO RECEBEDOR -->
       <div class="card">
-        <div class="row-between" style="margin-bottom:12px;">
-          <div class="card-title-row" style="margin-bottom:0;">
-            <h2 style="margin:0;">💸 Pix & Pagamentos</h2>
-            <button type="button" class="info-btn" onclick="abrirInfoModal('pix')" aria-label="Informações sobre Pix">i</button>
-          </div>
-          <button type="button" class="btn-primary btn-sm" onclick="abrirLeitorCredito()">＋ Pagar / Crédito</button>
+        <div class="card-title-row" style="margin-bottom:12px;">
+          <h2 style="margin:0;">💸 Pix & Pagamentos</h2>
+          <button type="button" class="info-btn" onclick="abrirInfoModal('pix')" aria-label="Informações sobre Pix">i</button>
         </div>
 
-        <div id="pixBoxArea" class="pix-box">
+        <div id="pixBoxArea" class="pix-box" style="margin-bottom:0;">
           <div style="min-width:0; flex:1;">
             <div class="muted">Recebedor</div>
             <strong id="pixRecebedor">-</strong>
@@ -215,25 +213,17 @@
           </div>
           <button class="btn-primary btn-sm" onclick="copiarPix()">Copiar Pix</button>
         </div>
-
-        <!-- SALDO DE CRÉDITO DISPONÍVEL DO USUÁRIO NESTE BOLÃO -->
-        <div id="meuCreditoBox" class="credito-banner hidden">
-          <div style="min-width:0; flex:1;">
-            <div class="muted" style="font-size:0.74rem; text-transform:uppercase; letter-spacing:0.03em;">💰 Crédito Disponível</div>
-            <strong id="meuCreditoValor" style="font-size:1.1rem; color:#34d399;">R$ 0,00</strong>
-            <div class="muted" style="font-size:0.76rem; margin-top:2px;">Descontado automaticamente nas próximas rodadas</div>
-          </div>
-          <button type="button" class="btn-secondary btn-sm" onclick="abrirLeitorCredito()">＋ Adicionar</button>
-        </div>
-
-        <div id="pendenciasArea">
-          <div class="card-title-row" style="margin-bottom:8px;">
-            <h3 style="margin:0;">Pendências</h3>
-            <button type="button" class="info-btn" onclick="abrirInfoModal('pendencias')" aria-label="Informações sobre pendências">i</button>
-          </div>
-          <div id="listaMinhasPendencias"></div>
-        </div>
       </div>
+
+      <!-- CARD 2: CARD ÚNICO DE SALDO (CRÉDITO OU PENDÊNCIA DO USUÁRIO NESTE BOLÃO) -->
+      <div id="cardSaldoUsuarioBolao" class="card saldo-bolao-card">
+        <div id="saldoUsuarioBolaoConteudo" class="muted">Carregando saldo...</div>
+      </div>
+
+      <!-- BOTÃO GRANDE (TAMANHO DOS CARDS) PARA INFORMAR PAGAMENTO / ADICIONAR CRÉDITO -->
+      <button id="btnInformarPagamentoGrande" type="button" class="btn-primary btn-pagar-destaque" onclick="abrirLeitorCredito()">
+        ＋ Informar pagamento / adicionar crédito
+      </button>
 
       <!-- CARD DE PAGAMENTO / CRÉDITO (COMPROVANTE OCR OU CADASTRO MANUAL) -->
       <div id="boxLeitor" class="card hidden">
@@ -474,7 +464,6 @@
             <thead id="tabelaResumoHead">
               <tr>
                 <th class="col-membro">Membro</th>
-                <th class="col-deposito">Depósito</th>
                 <th class="col-total">Total</th>
               </tr>
             </thead>
@@ -732,6 +721,37 @@
     <div id="infoModalBody" class="info-modal-body"></div>
     <div class="info-modal-foot">
       <button type="button" class="btn-primary btn-sm" onclick="fecharInfoModal()">Entendi</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL DE SOLICITAR APROVAÇÃO PARA ENTRAR EM BOLÃO BLOQUEADO -->
+<div id="solicitarBolaoModal" class="info-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="solicitarBolaoTitle" onclick="if(event.target===this) fecharModalSolicitarBolao()">
+  <div id="solicitarBolaoCard" class="info-modal-card solicitar-bolao-card">
+    <div class="info-modal-head">
+      <h3 id="solicitarBolaoTitle">🔒 Solicitar Acesso</h3>
+      <button type="button" class="tour-close-btn" onclick="fecharModalSolicitarBolao()" aria-label="Fechar">✕</button>
+    </div>
+    <input id="solicitarBolaoId" type="hidden" />
+    <div class="solicitar-bolao-preview">
+      <div class="solicitar-bolao-lock-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+          <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+        </svg>
+      </div>
+      <div>
+        <strong id="solicitarBolaoNome" style="font-size:1.05rem;">Bolão</strong>
+        <div id="solicitarBolaoTipo" class="muted" style="margin-top:2px;">Frequente</div>
+      </div>
+    </div>
+    <div id="solicitarBolaoTexto" class="info-modal-body" style="margin-top:12px;">
+      Você ainda não participa deste bolão. Toque em <strong>Solicitar Aprovação</strong> para enviar um pedido de entrada — os administradores receberão uma notificação para liberar seu acesso.
+    </div>
+    <div id="solicitarBolaoFeedback"></div>
+    <div class="toolbar-inline" style="margin-top:16px; justify-content:flex-end;">
+      <button type="button" class="btn-secondary btn-sm" onclick="fecharModalSolicitarBolao()">Cancelar</button>
+      <button id="btnConfirmarSolicitarBolao" type="button" class="btn-primary btn-sm" onclick="confirmarSolicitacaoBolao()">Solicitar Aprovação</button>
     </div>
   </div>
 </div>
@@ -1147,12 +1167,12 @@
 </div>
 
 <!-- MÓDULOS JAVASCRIPT (CARREGADOS EM ORDEM) -->
-<script src="./js/core.js?v=13"></script>
-<script src="./js/convite.js?v=13"></script>
-<script src="./js/ocr-pix.js?v=13"></script>
-<script src="./js/ocr-bilhete.js?v=13"></script>
-<script src="./js/abas-membro.js?v=13"></script>
-<script src="./js/abas-admin.js?v=13"></script>
-<script src="./js/tour.js?v=13"></script>
+<script src="./js/core.js?v=14"></script>
+<script src="./js/convite.js?v=14"></script>
+<script src="./js/ocr-pix.js?v=14"></script>
+<script src="./js/ocr-bilhete.js?v=14"></script>
+<script src="./js/abas-membro.js?v=14"></script>
+<script src="./js/abas-admin.js?v=14"></script>
+<script src="./js/tour.js?v=14"></script>
 </body>
 </html>

@@ -1683,3 +1683,192 @@ details.bolao-config-accordion .concurso-chevron {
   color: #34d399;
   font-weight: 700;
 }
+
+/* =========================================================================
+   ATUALIZAÇÕES v9 — PAGAR (SALDO ÚNICO + BOTÃO GRANDE),
+   RESUMO (OUT/IN POR MÊS + SALDO TOTAL) E BOLÕES BLOQUEADOS COM CADEADO
+   ========================================================================= */
+
+/* Botão grande full-width na aba Pagar */
+.btn-pagar-destaque {
+  width: 100%;
+  min-height: 58px;
+  padding: 16px 20px;
+  margin-bottom: 16px;
+  border-radius: var(--radius);
+  font-size: 1rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-shadow: 0 8px 24px rgba(16, 185, 129, 0.28);
+}
+.btn-pagar-destaque:active {
+  transform: scale(0.99);
+}
+
+/* Card único de Saldo (Crédito / Pendência / Em dia) na aba Pagar */
+#tabPagar .card.saldo-bolao-card.saldo-positivo {
+  border-color: rgba(16, 185, 129, 0.55);
+  border-left: 4px solid #10b981;
+  background:
+    linear-gradient(105deg, rgba(16, 185, 129, 0.2) 0%, rgba(16, 185, 129, 0.06) 52%, transparent 100%),
+    var(--surface);
+}
+#tabPagar .card.saldo-bolao-card.saldo-negativo {
+  border-color: rgba(239, 68, 68, 0.55);
+  border-left: 4px solid #ef4444;
+  background:
+    linear-gradient(105deg, rgba(239, 68, 68, 0.2) 0%, rgba(239, 68, 68, 0.06) 52%, transparent 100%),
+    var(--surface);
+}
+#tabPagar .card.saldo-bolao-card.saldo-zerado {
+  border-color: rgba(52, 211, 153, 0.42);
+  border-left: 4px solid #34d399;
+}
+.saldo-bolao-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.saldo-bolao-label {
+  font-size: 0.78rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.saldo-bolao-valor {
+  font-size: 1.65rem;
+  font-weight: 900;
+  line-height: 1.15;
+}
+.saldo-bolao-valor.is-ok { color: #34d399; }
+.saldo-bolao-valor.is-debt { color: #f87171; }
+.saldo-pendencias-lista {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.saldo-pendencias-lista .list-item {
+  margin-bottom: 0;
+  padding: 10px 12px;
+}
+
+/* Tabela Resumo — 2 linhas por mês (OUT em vermelho / IN em verde) + Saldo Total */
+.pivot-table td.pivot-flow-cell {
+  padding: 8px 11px;
+  vertical-align: middle;
+}
+.pivot-line-out,
+.pivot-line-in {
+  display: block;
+  font-size: 0.8rem;
+  font-weight: 700;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+.pivot-line-out {
+  color: #f87171;
+  padding-bottom: 3px;
+  border-bottom: 1px dashed rgba(148, 163, 184, 0.16);
+}
+.pivot-line-in {
+  color: #34d399;
+  padding-top: 3px;
+}
+.pivot-line-out.is-zero,
+.pivot-line-in.is-zero {
+  color: #64748b;
+  font-weight: 600;
+}
+.pivot-saldo-pos {
+  color: #34d399;
+  font-weight: 800;
+}
+.pivot-saldo-neg {
+  color: #f87171;
+  font-weight: 800;
+}
+.pivot-saldo-zero {
+  color: #94a3b8;
+  font-weight: 800;
+}
+
+/* Carrossel Meus Bolões — Card bloqueado com cadeado grande à frente */
+.bolao-hero-card {
+  position: relative;
+  overflow: hidden;
+}
+.bolao-hero-card.locked {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--card-accent, var(--bolao-accent)) 55%, var(--border));
+}
+.bolao-hero-card.locked .bolao-hero-mid,
+.bolao-hero-card.locked .bolao-hero-top {
+  opacity: 0.78;
+}
+.bolao-lock-showcase {
+  margin: 6px auto 4px;
+  width: 96px;
+  height: 96px;
+  border-radius: 26px;
+  background: rgba(11, 19, 32, 0.76);
+  border: 2px solid color-mix(in srgb, var(--card-accent, var(--bolao-accent)) 65%, #94a3b8);
+  box-shadow:
+    0 12px 28px rgba(0, 0, 0, 0.55),
+    0 0 24px color-mix(in srgb, var(--card-accent, var(--bolao-accent)) 28%, transparent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #f8fafc;
+}
+.bolao-lock-showcase svg {
+  width: 54px;
+  height: 54px;
+  filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.55));
+}
+.bolao-lock-hint {
+  text-align: center;
+  font-size: 0.82rem;
+  color: #cbd5e1;
+  font-weight: 600;
+}
+
+/* Modal Solicitar Acesso ao Bolão */
+.solicitar-bolao-card {
+  border-left: 5px solid var(--card-accent, var(--bolao-accent));
+}
+.solicitar-bolao-preview {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid var(--border);
+}
+.solicitar-bolao-lock-icon {
+  width: 48px;
+  height: 48px;
+  min-width: 48px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--card-accent, var(--bolao-accent)) 24%, #0f172a);
+  border: 1.5px solid color-mix(in srgb, var(--card-accent, var(--bolao-accent)) 65%, transparent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #f8fafc;
+}
+.solicitar-bolao-lock-icon svg {
+  width: 26px;
+  height: 26px;
+}

@@ -131,62 +131,117 @@ function copiarPix() {
 }
 
 // =========================================================================
-// ABA 1: MINHAS PENDÊNCIAS
+// ABA 1: SALDO ÚNICO DO USUÁRIO NO BOLÃO (CRÉDITO OU PENDÊNCIA) + MEUS CRÉDITOS
 // =========================================================================
-function renderMinhasPendencias() {
-  const container = document.getElementById('listaMinhasPendencias');
-  if (!container || !state.user) return;
+function renderCardSaldoUsuarioBolao_() {
+  const card = document.getElementById('cardSaldoUsuarioBolao');
+  const conteudo = document.getElementById('saldoUsuarioBolaoConteudo');
+  if (!card || !conteudo || !state.user) return;
 
   const meuUid = String(state.user.id_usuario || '').trim();
-  const minhas = state.participacoes.filter(p =>
+  const minhasAbertas = (state.participacoes || []).filter(p =>
     String(p.id_usuario || '').trim() === meuUid &&
-    parseValorMembro_(p.valor_devido) > parseValorMembro_(p.valor_pago || 0)
+    Number((parseValorMembro_(p.valor_devido) - parseValorMembro_(p.valor_pago || 0)).toFixed(2)) > 0
   );
 
-  if (minhas.length === 0) {
-    container.innerHTML = `<div class="alert alert-ok">Tudo em dia! 🎉 Se quiser adiantar um valor para as próximas rodadas, toque em <strong>＋ Pagar / Crédito</strong> acima.</div>`;
+  const totalPendencia = Number(
+    minhasAbertas.reduce((acc, p) => {
+      const sal = Math.max(0, parseValorMembro_(p.valor_devido) - parseValorMembro_(p.valor_pago || 0));
+      return acc + sal;
+    }, 0).toFixed(2)
+  );
+  const creditoDisp = Number((Number(state.meuCreditoDisponivel) || 0).toFixed(2));
+  const saldoLiquido = Number((creditoDisp - totalPendencia).toFixed(2));
+
+  card.classList.remove('saldo-positivo', 'saldo-negativo', 'saldo-zerado');
+
+  if (saldoLiquido < 0) {
+    const valorDevidoLiq = Math.abs(saldoLiquido);
+    card.classList.add('saldo-negativo');
+
+    const listaHtml = minhasAbertas.map(p => {
+      const rodada = (state.rodadas || []).find(r => r.id_rodada === p.id_rodada);
+      const saldo = Number((parseValorMembro_(p.valor_devido) - parseValorMembro_(p.valor_pago || 0)).toFixed(2));
+      const titulo = rodada
+        ? (typeof obterTituloPadraoRodada_ === 'function' ? obterTituloPadraoRodada_(rodada) : rodada.descricao)
+        : p.id_rodada;
+
+      return `
+        <div class="list-item row-between">
+          <div>
+            <strong>Rodada ${escapeHtml(titulo)}</strong>
+            <div class="muted">Cota: ${String(p.fracao_cota).replace('.', ',')} • Devido: ${formatBRL(p.valor_devido)} • Pago: ${formatBRL(p.valor_pago || 0)}</div>
+          </div>
+          <div class="toolbar-inline">
+            <span class="badge badge-red">Falta ${formatBRL(saldo)}</span>
+            <button type="button" class="btn-primary btn-sm" onclick="abrirLeitor('${p.id_participacao}')">Pagar</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    const notaCredito = creditoDisp > 0
+      ? `<div class="muted" style="margin-top:4px; font-size:0.78rem;">Total em aberto: ${formatBRL(totalPendencia)} • Crédito disponível: ${formatBRL(creditoDisp)}</div>`
+      : '';
+
+    conteudo.innerHTML = `
+      <div class="saldo-bolao-head">
+        <div>
+          <div class="saldo-bolao-label">⚠️ Pendência em Aberto</div>
+          <div class="saldo-bolao-valor is-debt">-${formatBRL(valorDevidoLiq)}</div>
+          ${notaCredito}
+        </div>
+        <span class="badge badge-red">${minhasAbertas.length} rodada${minhasAbertas.length > 1 ? 's' : ''}</span>
+      </div>
+      <div class="saldo-pendencias-lista">${listaHtml}</div>
+    `;
     return;
   }
 
-  container.innerHTML = minhas.map(p => {
-    const rodada = state.rodadas.find(r => r.id_rodada === p.id_rodada);
-    const saldo = Number((parseValorMembro_(p.valor_devido) - parseValorMembro_(p.valor_pago || 0)).toFixed(2));
-    const titulo = rodada
-      ? (typeof obterTituloPadraoRodada_ === 'function' ? obterTituloPadraoRodada_(rodada) : rodada.descricao)
-      : p.id_rodada;
-
-    return `
-      <div class="list-item row-between">
+  if (saldoLiquido > 0) {
+    card.classList.add('saldo-positivo');
+    conteudo.innerHTML = `
+      <div class="saldo-bolao-head">
         <div>
-          <strong>Rodada ${escapeHtml(titulo)}</strong>
-          <div class="muted">Cota: ${String(p.fracao_cota).replace('.', ',')} • Devido: ${formatBRL(p.valor_devido)} • Pago: ${formatBRL(p.valor_pago || 0)}</div>
+          <div class="saldo-bolao-label">💰 Crédito Disponível</div>
+          <div class="saldo-bolao-valor is-ok">+${formatBRL(saldoLiquido)}</div>
+          <div class="muted" style="margin-top:4px; font-size:0.8rem;">Descontado automaticamente nas próximas rodadas deste bolão.</div>
         </div>
-        <div class="toolbar-inline">
-          <span class="badge badge-red">Falta ${formatBRL(saldo)}</span>
-          <button class="btn-primary btn-sm" onclick="abrirLeitor('${p.id_participacao}')">Pagar</button>
-        </div>
+        <span class="badge badge-green">CRÉDITO</span>
       </div>
     `;
-  }).join('');
+    return;
+  }
+
+  card.classList.add('saldo-zerado');
+  conteudo.innerHTML = `
+    <div class="saldo-bolao-head">
+      <div>
+        <div class="saldo-bolao-label">✅ Saldo no Bolão</div>
+        <div class="saldo-bolao-valor is-ok">${formatBRL(0)}</div>
+        <div class="muted" style="margin-top:4px; font-size:0.8rem;">Tudo em dia! Se quiser adiantar um valor para as próximas rodadas, toque no botão abaixo.</div>
+      </div>
+      <span class="badge badge-green">EM DIA</span>
+    </div>
+  `;
+}
+
+function renderMinhasPendencias() {
+  renderCardSaldoUsuarioBolao_();
 }
 
 function renderMeusCreditos() {
-  const banner = document.getElementById('meuCreditoBox');
-  const valEl = document.getElementById('meuCreditoValor');
+  renderCardSaldoUsuarioBolao_();
+
   const cardHist = document.getElementById('boxMeusCreditos');
   const listaEl = document.getElementById('listaMeusCreditos');
-  if (!state.user) return;
+  if (!state.user || !cardHist || !listaEl) return;
 
   const meuUid = String(state.user.id_usuario || '').trim();
   const meusCreditos = (Array.isArray(state.creditos) ? state.creditos : []).filter(c =>
     String(c.id_usuario || '').trim() === meuUid
   );
 
-  const saldoDisp = Number(state.meuCreditoDisponivel || 0);
-  if (valEl) valEl.textContent = formatBRL(saldoDisp);
-  if (banner) banner.classList.toggle('hidden', saldoDisp <= 0);
-
-  if (!cardHist || !listaEl) return;
   if (meusCreditos.length === 0) {
     cardHist.classList.add('hidden');
     listaEl.innerHTML = '';
@@ -602,6 +657,17 @@ function formatarLabelCurtoMes_(key, fallbackLabel) {
   return `${nomes[idx]}/${m[1].slice(-2)}`;
 }
 
+function formatarSaldoResumoHtml_(saldoNum) {
+  const val = Number((Number(saldoNum) || 0).toFixed(2));
+  if (val > 0) {
+    return `<span class="pivot-saldo-pos">+${formatBRL(val)}</span>`;
+  }
+  if (val < 0) {
+    return `<span class="pivot-saldo-neg">-${formatBRL(Math.abs(val))}</span>`;
+  }
+  return `<span class="pivot-saldo-zero">${formatBRL(0)}</span>`;
+}
+
 function calcularDadosResumoPivot_() {
   const mapaRodadaMes = {};
   const mesesMap = {};
@@ -644,10 +710,20 @@ function calcularDadosResumoPivot_() {
         totalDeve: 0,
         creditoDisponivel: 0,
         creditoOriginal: 0,
-        totalDepositado: 0
+        totalDepositado: 0,
+        saldoTotal: 0,
+        _pagamentosParts: []
       };
     }
     return membrosMap[id];
+  };
+
+  const garantirCelulaMes_ = (mObj, infoMes) => {
+    const mesObj = garantirMes_(infoMes);
+    if (!mObj.meses[mesObj.key]) {
+      mObj.meses[mesObj.key] = { consumo: 0, pago: 0, deve: 0, deposito: 0 };
+    }
+    return { cel: mObj.meses[mesObj.key], mesObj };
   };
 
   (state.usuarios || []).forEach(u => {
@@ -655,6 +731,7 @@ function calcularDadosResumoPivot_() {
     garantirMembro_(u.id_usuario, u.nome || u.id_usuario, cota);
   });
 
+  // 1. OUT (gastos em jogos) por mês a partir das participações
   (state.participacoes || []).forEach(p => {
     const mObj = garantirMembro_(p.id_usuario, p.nome_usuario || p.id_usuario, null);
     if (!mObj) return;
@@ -663,13 +740,8 @@ function calcularDadosResumoPivot_() {
     const saldo = Math.max(0, Number((devido - pago).toFixed(2)));
 
     const infoMes = mapaRodadaMes[p.id_rodada] || { key: '0000-00', label: 'Sem data' };
-    const mesObj = garantirMes_(infoMes);
+    const { cel, mesObj } = garantirCelulaMes_(mObj, infoMes);
 
-    if (!mObj.meses[infoMes.key]) {
-      mObj.meses[infoMes.key] = { consumo: 0, pago: 0, deve: 0, deposito: 0 };
-    }
-
-    const cel = mObj.meses[infoMes.key];
     cel.consumo = Number((cel.consumo + devido).toFixed(2));
     cel.pago = Number((cel.pago + pago).toFixed(2));
     cel.deve = Number((cel.deve + saldo).toFixed(2));
@@ -678,13 +750,19 @@ function calcularDadosResumoPivot_() {
     mObj.totalPago = Number((mObj.totalPago + pago).toFixed(2));
     mObj.totalDeve = Number((mObj.totalDeve + saldo).toFixed(2));
 
+    if (pago > 0) {
+      const infoMesPag = p.data_pagamento ? extrairChaveMes(p.data_pagamento) : infoMes;
+      mObj._pagamentosParts.push({ valor: pago, infoMes: infoMesPag });
+    }
+
     mesObj.totalConsumo = Number((mesObj.totalConsumo + devido).toFixed(2));
     mesObj.totalPago = Number((mesObj.totalPago + pago).toFixed(2));
     mesObj.totalDeve = Number((mesObj.totalDeve + saldo).toFixed(2));
   });
 
-  // Integra créditos / depósitos antecipados (sem contagem dupla com participacoes.valor_pago)
-  (Array.isArray(state.creditos) ? state.creditos : []).forEach(c => {
+  // 2. Créditos / depósitos antecipados (valor_original entra no IN do mês em que foi depositado)
+  const creditos = Array.isArray(state.creditos) ? state.creditos : [];
+  creditos.forEach(c => {
     const mObj = garantirMembro_(c.id_usuario, c.nome_usuario || c.id_usuario, null);
     if (!mObj) return;
     const orig = parseValorMembro_(c.valor_original);
@@ -693,23 +771,69 @@ function calcularDadosResumoPivot_() {
     mObj.creditoOriginal = Number((mObj.creditoOriginal + orig).toFixed(2));
     mObj.creditoDisponivel = Number((mObj.creditoDisponivel + disp).toFixed(2));
 
-    if (disp > 0) {
+    if (orig > 0) {
       const infoMesCred = extrairChaveMes(c.data_hora);
-      const mesCred = garantirMes_(infoMesCred);
-      if (!mObj.meses[infoMesCred.key]) {
-        mObj.meses[infoMesCred.key] = { consumo: 0, pago: 0, deve: 0, deposito: 0 };
-      }
-      mObj.meses[infoMesCred.key].deposito = Number((mObj.meses[infoMesCred.key].deposito + disp).toFixed(2));
-      mesCred.totalDepositoMes = Number((mesCred.totalDepositoMes + disp).toFixed(2));
+      const { cel, mesObj } = garantirCelulaMes_(mObj, infoMesCred);
+      cel.deposito = Number((cel.deposito + orig).toFixed(2));
+      mesObj.totalDepositoMes = Number((mesObj.totalDepositoMes + orig).toFixed(2));
     }
   });
 
+  // 3. IN (pagamentos diretos) por mês — prioriza comprovantes reais (excluindo método CREDITO)
+  const comprovantes = Array.isArray(state.comprovantes) ? state.comprovantes : [];
+  const temComprovantesApi = comprovantes.length > 0;
+
+  if (temComprovantesApi) {
+    comprovantes.forEach(comp => {
+      const metodo = String(comp.metodo || '').trim().toUpperCase();
+      if (metodo === 'CREDITO') return; // Já contabilizado no mês do depósito original em state.creditos
+      const val = parseValorMembro_(comp.valor_validado);
+      if (val <= 0) return;
+
+      const mObj = garantirMembro_(comp.id_usuario, comp.nome_usuario || comp.id_usuario, null);
+      if (!mObj) return;
+
+      const infoMesComp = extrairChaveMes(comp.data_hora);
+      const { cel, mesObj } = garantirCelulaMes_(mObj, infoMesComp);
+      cel.deposito = Number((cel.deposito + val).toFixed(2));
+      mesObj.totalDepositoMes = Number((mesObj.totalDepositoMes + val).toFixed(2));
+    });
+  }
+
+  // 4. Conciliação final por membro: garante que o IN mensal cubra ajustes manuais sem comprovante
+  //    e calcula Total Depositado e Saldo Total (Depositado - Gasto)
   Object.values(membrosMap).forEach(m => {
-    // Total efetivamente depositado no caixa = tudo que já quitou cotas + crédito livre disponível
     m.totalDepositado = Number((m.totalPago + m.creditoDisponivel).toFixed(2));
+    m.saldoTotal = Number((m.totalDepositado - m.totalConsumo).toFixed(2));
+
+    const somaInRegistrado = Number(
+      Object.values(m.meses).reduce((acc, cel) => acc + (cel.deposito || 0), 0).toFixed(2)
+    );
+    let diferencaIn = Number((m.totalDepositado - somaInRegistrado).toFixed(2));
+
+    if (diferencaIn > 0.009) {
+      // Distribui a diferença (ex: pagamento direto antes do GAS v14 ou edição manual no admin) nos meses pagos
+      for (let i = 0; i < m._pagamentosParts.length && diferencaIn > 0.009; i++) {
+        const item = m._pagamentosParts[i];
+        const parcela = Math.min(diferencaIn, item.valor);
+        const { cel, mesObj } = garantirCelulaMes_(m, item.infoMes);
+        cel.deposito = Number((cel.deposito + parcela).toFixed(2));
+        mesObj.totalDepositoMes = Number((mesObj.totalDepositoMes + parcela).toFixed(2));
+        diferencaIn = Number((diferencaIn - parcela).toFixed(2));
+      }
+      if (diferencaIn > 0.009) {
+        const ultimoMesKey = Object.keys(mesesMap).sort().pop();
+        const infoFallback = ultimoMesKey
+          ? { key: ultimoMesKey, label: mesesMap[ultimoMesKey].label }
+          : { key: '0000-00', label: 'Sem data' };
+        const { cel, mesObj } = garantirCelulaMes_(m, infoFallback);
+        cel.deposito = Number((cel.deposito + diferencaIn).toFixed(2));
+        mesObj.totalDepositoMes = Number((mesObj.totalDepositoMes + diferencaIn).toFixed(2));
+      }
+    }
   });
 
-  // Ordem cronológica crescente da esquerda para a direita (mês mais recente ao lado da coluna Depósito/Total)
+  // Ordem cronológica crescente da esquerda para a direita (mês mais recente ao lado da coluna Total)
   const meses = Object.values(mesesMap).sort((a, b) => {
     if (a.key === '0000-00') return -1;
     if (b.key === '0000-00') return 1;
@@ -717,8 +841,7 @@ function calcularDadosResumoPivot_() {
   });
 
   const membros = Object.values(membrosMap).sort((a, b) =>
-    (b.totalDeve - a.totalDeve) ||
-    (b.totalDepositado - a.totalDepositado) ||
+    (a.saldoTotal - b.saldoTotal) ||
     (b.totalConsumo - a.totalConsumo) ||
     String(a.nome).localeCompare(String(b.nome))
   );
@@ -735,8 +858,9 @@ function calcularDadosResumoPivot_() {
     geralCreditoDisp = Number((geralCreditoDisp + m.creditoDisponivel).toFixed(2));
     geralDepositado = Number((geralDepositado + m.totalDepositado).toFixed(2));
   });
+  const geralSaldo = Number((geralDepositado - geralConsumo).toFixed(2));
 
-  return { meses, membros, geralConsumo, geralPago, geralDeve, geralCreditoDisp, geralDepositado };
+  return { meses, membros, geralConsumo, geralPago, geralDeve, geralCreditoDisp, geralDepositado, geralSaldo };
 }
 
 // Mantido como no-op para compatibilidade com chamadas legadas
@@ -845,10 +969,10 @@ function renderResumoMensal() {
     meses,
     membros,
     geralConsumo,
-    geralPago,
     geralDeve,
     geralCreditoDisp,
-    geralDepositado
+    geralDepositado,
+    geralSaldo
   } = calcularDadosResumoPivot_();
 
   if (periodoEl) {
@@ -860,7 +984,7 @@ function renderResumoMensal() {
   kpiEl.innerHTML = `
     <div class="kpi-box">
       <div class="kpi-label">Total Gasto</div>
-      <div class="kpi-value">${formatBRL(geralConsumo)}</div>
+      <div class="kpi-value" style="color:#f87171;">${formatBRL(geralConsumo)}</div>
     </div>
     <div class="kpi-box">
       <div class="kpi-label">Total Depositado</div>
@@ -881,14 +1005,13 @@ function renderResumoMensal() {
       <tr>
         <th class="col-membro">Membro</th>
         ${meses.map(m => `<th title="${escapeHtml(m.label)}">${escapeHtml(m.shortLabel)}</th>`).join('')}
-        <th class="col-deposito">Depósito</th>
         <th class="col-total">Total</th>
       </tr>
     `;
   }
 
   if (membros.length === 0) {
-    const colSpan = meses.length + 3;
+    const colSpan = meses.length + 2;
     tbody.innerHTML = `<tr><td colspan="${colSpan}" class="muted" style="text-align:left;">Nenhum membro encontrado neste bolão.</td></tr>`;
     if (tfoot) tfoot.innerHTML = '';
     renderResumoDepositos_(geralDepositado, geralCreditoDisp);
@@ -901,85 +1024,50 @@ function renderResumoMensal() {
       : '';
 
     const celulasMes = meses.map(m => {
-      const cel = u.meses[m.key];
-      if (!cel || (cel.consumo <= 0 && (cel.deposito || 0) <= 0)) {
-        return `<td class="pivot-cell-zero">—</td>`;
-      }
-      if (cel.consumo > 0) {
-        const sub = cel.deve > 0
-          ? `<span class="pivot-cell-sub pivot-cell-deve">Deve ${formatBRL(cel.deve)}</span>`
-          : `<span class="pivot-cell-sub pivot-cell-pago">Pago</span>`;
-        return `<td>${formatBRL(cel.consumo)}${sub}</td>`;
-      }
-      return `<td><span class="pivot-deposito-val">${formatBRL(cel.deposito)}</span><span class="pivot-cell-sub pivot-cell-cred">Depósito</span></td>`;
+      const cel = u.meses[m.key] || { consumo: 0, deposito: 0 };
+      const outVal = Number((cel.consumo || 0).toFixed(2));
+      const inVal = Number((cel.deposito || 0).toFixed(2));
+      return `
+        <td class="pivot-flow-cell">
+          <span class="pivot-line-out ${outVal <= 0 ? 'is-zero' : ''}">OUT - ${formatBRL(outVal)}</span>
+          <span class="pivot-line-in ${inVal <= 0 ? 'is-zero' : ''}">IN - ${formatBRL(inVal)}</span>
+        </td>
+      `;
     }).join('');
-
-    let celDeposito;
-    if (u.totalDepositado > 0) {
-      const subDep = u.creditoDisponivel > 0
-        ? `<span class="pivot-cell-sub pivot-cell-cred">Créd. ${formatBRL(u.creditoDisponivel)}</span>`
-        : `<span class="pivot-cell-sub pivot-cell-pago">Pago</span>`;
-      celDeposito = `<td class="col-deposito"><span class="pivot-deposito-val">${formatBRL(u.totalDepositado)}</span>${subDep}</td>`;
-    } else {
-      celDeposito = `<td class="col-deposito pivot-cell-zero">—</td>`;
-    }
-
-    let subTotal;
-    if (u.totalDeve > 0) {
-      subTotal = `<span class="pivot-cell-sub pivot-cell-deve">Deve ${formatBRL(u.totalDeve)}</span>`;
-    } else if (u.creditoDisponivel > 0) {
-      subTotal = `<span class="pivot-cell-sub pivot-cell-cred">Créd. ${formatBRL(u.creditoDisponivel)}</span>`;
-    } else if (u.totalConsumo > 0) {
-      subTotal = `<span class="pivot-cell-sub pivot-cell-pago">Em dia</span>`;
-    } else {
-      subTotal = `<span class="pivot-cell-sub pivot-cell-zero">—</span>`;
-    }
 
     return `
       <tr>
         <td class="col-membro" title="${escapeHtml(u.nome)}"><strong>${escapeHtml(u.nome)}</strong>${cotaTag}</td>
         ${celulasMes}
-        ${celDeposito}
-        <td class="col-total">${formatBRL(u.totalConsumo)}${subTotal}</td>
+        <td class="col-total">${formatarSaldoResumoHtml_(u.saldoTotal)}</td>
       </tr>
     `;
   }).join('');
 
   if (tfoot) {
     const footMeses = meses.map(m => {
-      if (m.totalConsumo > 0) {
-        const sub = m.totalDeve > 0
-          ? `<span class="pivot-cell-sub pivot-cell-deve">Deve ${formatBRL(m.totalDeve)}</span>`
-          : '';
-        return `<td>${formatBRL(m.totalConsumo)}${sub}</td>`;
-      }
-      if (m.totalDepositoMes > 0) {
-        return `<td><span class="pivot-deposito-val">${formatBRL(m.totalDepositoMes)}</span><span class="pivot-cell-sub pivot-cell-cred">Depósito</span></td>`;
-      }
-      return `<td class="pivot-cell-zero">—</td>`;
+      const outMes = Number((m.totalConsumo || 0).toFixed(2));
+      const inMes = Number((m.totalDepositoMes || 0).toFixed(2));
+      return `
+        <td class="pivot-flow-cell">
+          <span class="pivot-line-out ${outMes <= 0 ? 'is-zero' : ''}">OUT - ${formatBRL(outMes)}</span>
+          <span class="pivot-line-in ${inMes <= 0 ? 'is-zero' : ''}">IN - ${formatBRL(inMes)}</span>
+        </td>
+      `;
     }).join('');
-
-    const subDepGeral = geralCreditoDisp > 0
-      ? `<span class="pivot-cell-sub pivot-cell-cred">Créd. ${formatBRL(geralCreditoDisp)}</span>`
-      : '';
-
-    const subGeral = geralDeve > 0
-      ? `<span class="pivot-cell-sub pivot-cell-deve">Deve ${formatBRL(geralDeve)}</span>`
-      : `<span class="pivot-cell-sub pivot-cell-pago">Quitado</span>`;
 
     tfoot.innerHTML = `
       <tr>
         <td class="col-membro">Total Geral</td>
         ${footMeses}
-        <td class="col-deposito">${formatBRL(geralDepositado)}${subDepGeral}</td>
-        <td class="col-total">${formatBRL(geralConsumo)}${subGeral}</td>
+        <td class="col-total">${formatarSaldoResumoHtml_(geralSaldo)}</td>
       </tr>
     `;
   }
 
   renderResumoDepositos_(geralDepositado, geralCreditoDisp);
 
-  // Posiciona a rolagem horizontal no final (meses mais recentes + Depósito ao lado da coluna fixa Total)
+  // Posiciona a rolagem horizontal no final (meses mais recentes ao lado da coluna fixa Total)
   const scrollWrap = tbody.closest('.table-pivot-scroll');
   if (scrollWrap && scrollWrap.scrollWidth > scrollWrap.clientWidth) {
     setTimeout(() => { scrollWrap.scrollLeft = scrollWrap.scrollWidth; }, 20);
@@ -1174,7 +1262,7 @@ function renderMeusBoloesPerfil() {
     const tipoLabel = String(b.tipo || 'FREQUENTE').toUpperCase() === 'COMEMORATIVO' ? 'Comemorativo' : 'Frequente';
     const papelLabel = statusMembro === 'APROVADO'
       ? (String(b.papel || '').toLowerCase() === 'admin_bolao' ? 'Admin' : 'Membro')
-      : statusMembro;
+      : (statusMembro === 'PENDENTE' ? 'Aguardando aprovação' : 'Sem acesso');
 
     let acaoHtml = '';
     if (statusMembro === 'APROVADO') {
@@ -1184,7 +1272,7 @@ function renderMeusBoloesPerfil() {
     } else if (statusMembro === 'PENDENTE') {
       acaoHtml = `<button type="button" class="btn-warning btn-sm" onclick="abrirPendenteDoCarrossel('${idEnc}')">Pendente</button>`;
     } else {
-      acaoHtml = `<span class="badge badge-red">${escapeHtml(statusMembro)}</span>`;
+      acaoHtml = `<button type="button" class="btn-secondary btn-sm" onclick="abrirModalSolicitarBolao('${idEnc}')">🔒 Solicitar</button>`;
     }
 
     const badgeStatusBolao = statusBolao !== 'ATIVO'

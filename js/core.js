@@ -19,6 +19,7 @@ let state = {
   devedoresAtuais: [],
   rankingHistorico: [],
   creditos: [],
+  comprovantes: [],
   meuCreditoDisponivel: 0,
   ocrPixPendente: null,
   modoLeitorPag: 'ocr',
@@ -79,7 +80,7 @@ const INFO_MODAL_CONTENT = {
   },
   boloes_carrossel: {
     titulo: '🎯 Meus Bolões',
-    html: '<p>Arraste os cartões para a <strong>esquerda ou direita</strong> para navegar entre os bolões em que você participa e toque em um cartão para entrar.</p><p style="margin-top:8px;">Cada bolão possui seus próprios jogos, concursos, participantes e chave Pix isolados.</p>'
+    html: '<p>Arraste os cartões para a <strong>esquerda ou direita</strong> para navegar entre todos os bolões ativos do portal.</p><p style="margin-top:8px;">Nos bolões em que você já participa, toque para entrar. Nos bolões com <strong>🔒 cadeado</strong>, toque no cartão para solicitar aprovação aos administradores.</p>'
   },
   boloes_perfil: {
     titulo: '🎯 Bolões que Participo',
@@ -94,8 +95,8 @@ const INFO_MODAL_CONTENT = {
     html: '<p>Receba avisos no celular quando sair resultado novo da Mega-Sena (incluindo alertas de Quadra, Quina e Sena), lembrete diário de cota em aberto e aprovação de convite.</p><ul><li><strong>iPhone (Safari):</strong> Compartilhar → <em>Adicionar à Tela de Início</em> → abra pelo ícone e toque em <strong>🔔 Push</strong>.</li><li><strong>Android (Chrome):</strong> abra no Chrome (fora do WhatsApp), toque em <strong>🔔 Push</strong> e clique em Permitir.</li></ul>'
   },
   pix: {
-    titulo: '💸 Pix, Pagamentos & Crédito',
-    html: '<p>Use o botão <strong>Copiar Pix</strong> para transferir ao recebedor deste bolão.</p><p style="margin-top:8px;">Toque em <strong>＋ Pagar / Crédito</strong> (ou em uma pendência abaixo) para registrar o pagamento de uma dívida ou adicionar <strong>crédito antecipado</strong> — anexando o comprovante (OCR) ou cadastrando manualmente.</p>'
+    titulo: '💸 Pix do Recebedor',
+    html: '<p>Use o botão <strong>Copiar Pix</strong> para transferir ao recebedor deste bolão.</p><p style="margin-top:8px;">Logo abaixo você vê seu saldo atual (<strong>crédito disponível</strong> ou <strong>pendência</strong>) e pode tocar em <strong>Informar pagamento / adicionar crédito</strong> para enviar o comprovante ou cadastrar manualmente.</p>'
   },
   credito: {
     titulo: '💰 Crédito Antecipado',
@@ -123,7 +124,7 @@ const INFO_MODAL_CONTENT = {
   },
   resumo: {
     titulo: '📊 Resumo por Membro e Mês',
-    html: '<p>Tabela única com todos os membros do bolão nas linhas, os meses nas colunas e a coluna <strong>Total</strong> fixa à direita. Arraste a tabela horizontalmente dentro do card para ver todos os meses.</p>'
+    html: '<p>Em cada mês aparecem duas linhas por membro: <strong>OUT</strong> (em vermelho) com o valor gasto em jogos naquele mês, e <strong>IN</strong> (em verde) com o valor depositado pelo participante.</p><p style="margin-top:8px;">A coluna <strong>Total</strong> fixa à direita mostra o <strong>saldo total</strong> do participante (positivo se houver crédito, negativo se houver pendência).</p>'
   },
   devedores: {
     titulo: '🚨 Devedores Atuais',
@@ -898,9 +899,11 @@ function renderizarCarrosselBoloes() {
   const counterEl = document.getElementById('boloesCarouselCounter');
   if (!track || !dotsWrap) return;
 
-  const visiveis = (state.boloes || []).filter(b =>
-    ['APROVADO', 'PENDENTE'].includes(String(b.status_membro || '').toUpperCase())
-  );
+  const visiveis = (state.boloes || []).filter(b => {
+    const stMembro = String(b.status_membro || '').toUpperCase();
+    const stBolao = String(b.status || 'ATIVO').toUpperCase();
+    return stMembro === 'APROVADO' || stMembro === 'PENDENTE' || stBolao === 'ATIVO';
+  });
 
   if (visiveis.length === 0) {
     if (counterEl) counterEl.textContent = '';
@@ -914,7 +917,7 @@ function renderizarCarrosselBoloes() {
         </div>
         <div class="bolao-hero-mid">
           <div class="bolao-hero-name">Nenhum bolão ativo</div>
-          <div class="bolao-hero-meta">Acesse um link de convite para participar de um bolão.</div>
+          <div class="bolao-hero-meta">Aguarde o administrador criar um bolão ou acesse um link de convite.</div>
         </div>
       </div>
     `;
@@ -926,65 +929,103 @@ function renderizarCarrosselBoloes() {
     counterEl.textContent = visiveis.length > 1 ? `${idxAtivo + 1}/${visiveis.length}` : '1/1';
   }
 
+  const lockSvgGrande = `
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <rect x="3" y="11" width="18" height="11" rx="2.5" ry="2.5"></rect>
+      <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+      <circle cx="12" cy="16" r="1.4" fill="currentColor"></circle>
+    </svg>
+  `;
+
   track.innerHTML = visiveis.map(b => {
     const idEnc = encodeURIComponent(String(b.bolao_id || ''));
     const statusMembro = String(b.status_membro || '').toUpperCase();
     const statusBolao = String(b.status || 'ATIVO').toUpperCase();
-    const isAtivo = String(b.bolao_id) === String(state.bolaoId);
+    const isAprovado = statusMembro === 'APROVADO';
     const isPendente = statusMembro === 'PENDENTE';
+    const isBloqueado = !isAprovado && !isPendente;
+    const isAtivo = isAprovado && String(b.bolao_id) === String(state.bolaoId);
     const cor = normalizarHexCor6(b.cor_tema, '#10b981');
 
     let badgeHtml = `<span class="badge badge-green">ATIVO</span>`;
-    if (isPendente) badgeHtml = `<span class="badge badge-amber">PENDENTE</span>`;
+    if (isPendente) badgeHtml = `<span class="badge badge-amber">⏳ PENDENTE</span>`;
+    else if (isBloqueado) badgeHtml = `<span class="badge badge-amber">🔒 BLOQUEADO</span>`;
     else if (statusBolao !== 'ATIVO') badgeHtml = `<span class="badge badge-blue">${escapeHtml(statusBolao)}</span>`;
     else if (isAtivo) badgeHtml = `<span class="badge badge-green">ATUAL</span>`;
 
     const tipoLabel = String(b.tipo || 'FREQUENTE').toUpperCase() === 'COMEMORATIVO' ? 'Comemorativo' : 'Frequente';
     const papelLabel = isPendente
       ? 'Aguardando aprovação'
-      : (String(b.papel || '').toLowerCase() === 'admin_bolao' ? 'Administrador' : 'Participante');
+      : (isBloqueado
+          ? 'Sem acesso'
+          : (String(b.papel || '').toLowerCase() === 'admin_bolao' ? 'Administrador' : 'Participante'));
 
-    const onclickFn = isPendente
-      ? `abrirPendenteDoCarrossel('${idEnc}')`
-      : `abrirBolaoDoInicio('${idEnc}')`;
+    const onclickFn = isAprovado
+      ? `abrirBolaoDoInicio('${idEnc}')`
+      : (isPendente
+          ? `abrirPendenteDoCarrossel('${idEnc}')`
+          : `abrirModalSolicitarBolao('${idEnc}')`);
 
-    const ctaTexto = isPendente ? 'Aguardando liberação' : (isAtivo ? 'Bolão selecionado' : 'Toque para entrar');
+    const ctaTexto = isPendente
+      ? 'Aguardando liberação'
+      : (isBloqueado
+          ? 'Toque para pedir acesso'
+          : (isAtivo ? 'Bolão selecionado' : 'Toque para entrar'));
+
     const ctaBtn = isPendente
       ? `<span class="badge badge-amber">Ver status →</span>`
-      : `<span class="btn-primary btn-sm">Abrir →</span>`;
+      : (isBloqueado
+          ? `<span class="btn-warning btn-sm">Solicitar →</span>`
+          : `<span class="btn-primary btn-sm">Abrir →</span>`);
 
-    const stats = !isPendente ? obterResumoBolaoCard_(b) : { disponivel: false };
-    const statsHtml = stats.disponivel
-      ? `
-        <div class="bolao-hero-stats">
-          <div class="bolao-stat-box">
-            <div class="bolao-stat-label">Pendente</div>
-            <div class="bolao-stat-value ${stats.valorPendente > 0 ? 'is-debt' : 'is-ok'}">${formatBRL(stats.valorPendente)}</div>
+    let corpoCentralHtml = '';
+    if (isBloqueado) {
+      corpoCentralHtml = `
+        <div class="bolao-lock-showcase" aria-label="Bolão bloqueado">${lockSvgGrande}</div>
+        <div class="bolao-lock-hint">Toque para solicitar aprovação aos administradores</div>
+      `;
+    } else if (isPendente) {
+      corpoCentralHtml = `
+        <div class="bolao-lock-showcase" aria-label="Aguardando aprovação">${lockSvgGrande}</div>
+        <div class="bolao-lock-hint">Solicitação enviada • aguardando liberação</div>
+      `;
+    } else {
+      const stats = obterResumoBolaoCard_(b);
+      if (stats.disponivel) {
+        corpoCentralHtml = `
+          <div class="bolao-hero-stats">
+            <div class="bolao-stat-box">
+              <div class="bolao-stat-label">Pendente</div>
+              <div class="bolao-stat-value ${stats.valorPendente > 0 ? 'is-debt' : 'is-ok'}">${formatBRL(stats.valorPendente)}</div>
+            </div>
+            <div class="bolao-stat-box">
+              <div class="bolao-stat-label">Jogos</div>
+              <div class="bolao-stat-value">${stats.totalJogos}</div>
+            </div>
+            <div class="bolao-stat-box">
+              <div class="bolao-stat-label">Concursos</div>
+              <div class="bolao-stat-value">${stats.totalConcursos}</div>
+            </div>
+            <div class="bolao-stat-box">
+              <div class="bolao-stat-label">Rodadas</div>
+              <div class="bolao-stat-value">${stats.totalRodadas}</div>
+            </div>
           </div>
-          <div class="bolao-stat-box">
-            <div class="bolao-stat-label">Jogos</div>
-            <div class="bolao-stat-value">${stats.totalJogos}</div>
-          </div>
-          <div class="bolao-stat-box">
-            <div class="bolao-stat-label">Concursos</div>
-            <div class="bolao-stat-value">${stats.totalConcursos}</div>
-          </div>
-          <div class="bolao-stat-box">
-            <div class="bolao-stat-label">Rodadas</div>
-            <div class="bolao-stat-value">${stats.totalRodadas}</div>
-          </div>
-        </div>
-      `
-      : '';
+        `;
+      }
+    }
+
+    const topIcon = isAprovado ? '🍀' : '🔒';
+    const cardCls = `bolao-hero-card ${isAtivo ? 'active' : ''} ${isPendente ? 'pending' : ''} ${isBloqueado ? 'locked' : ''}`;
 
     return `
       <button type="button"
-        class="bolao-hero-card ${isAtivo ? 'active' : ''} ${isPendente ? 'pending' : ''}"
+        class="${cardCls}"
         style="--card-accent:${cor}"
         data-bolao-id="${escapeHtml(b.bolao_id)}"
         onclick="${onclickFn}">
         <div class="bolao-hero-top">
-          <span class="bolao-hero-icon">🍀</span>
+          <span class="bolao-hero-icon">${topIcon}</span>
           ${badgeHtml}
         </div>
         <div class="bolao-hero-mid">
@@ -994,7 +1035,7 @@ function renderizarCarrosselBoloes() {
             <span>•</span>
             <span>${papelLabel}</span>
           </div>
-          ${statsHtml}
+          ${corpoCentralHtml}
         </div>
         <div class="bolao-hero-cta">
           <span class="muted">${ctaTexto}</span>
@@ -1083,6 +1124,89 @@ function abrirPendenteDoCarrossel(bolaoIdEnc) {
   if (typeof exibirTelaPendente === 'function') exibirTelaPendente();
 }
 
+function abrirModalSolicitarBolao(bolaoIdEnc) {
+  const id = decodeURIComponent(String(bolaoIdEnc || '')).trim();
+  const b = (state.boloes || []).find(item => String(item.bolao_id) === id);
+  if (!b) return;
+
+  const cor = normalizarHexCor6(b.cor_tema, '#10b981');
+  const tipoLabel = String(b.tipo || 'FREQUENTE').toUpperCase() === 'COMEMORATIVO' ? 'Comemorativo' : 'Frequente';
+
+  const idInput = document.getElementById('solicitarBolaoId');
+  const cardEl = document.getElementById('solicitarBolaoCard');
+  const nomeEl = document.getElementById('solicitarBolaoNome');
+  const tipoEl = document.getElementById('solicitarBolaoTipo');
+  const fbEl = document.getElementById('solicitarBolaoFeedback');
+  const btnEl = document.getElementById('btnConfirmarSolicitarBolao');
+
+  if (idInput) idInput.value = b.bolao_id;
+  if (cardEl) cardEl.style.setProperty('--card-accent', cor);
+  if (nomeEl) nomeEl.textContent = b.nome || 'Bolão';
+  if (tipoEl) tipoEl.textContent = tipoLabel;
+  if (fbEl) fbEl.innerHTML = '';
+  if (btnEl) {
+    btnEl.disabled = false;
+    btnEl.textContent = 'Solicitar Aprovação';
+  }
+
+  document.getElementById('solicitarBolaoModal')?.classList.remove('hidden');
+}
+
+function fecharModalSolicitarBolao() {
+  document.getElementById('solicitarBolaoModal')?.classList.add('hidden');
+}
+
+async function confirmarSolicitacaoBolao() {
+  const bolaoId = String(document.getElementById('solicitarBolaoId')?.value || '').trim();
+  if (!bolaoId) return;
+
+  const btn = document.getElementById('btnConfirmarSolicitarBolao');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Enviando...';
+  }
+  const fb = document.getElementById('solicitarBolaoFeedback');
+  if (fb) fb.innerHTML = '';
+
+  try {
+    const res = await apiPost({
+      action: 'solicitarEntradaBolaoLogado',
+      bolao_id: bolaoId
+    });
+    if (!res || !res.success) {
+      throw new Error((res && res.message) || 'Não foi possível enviar a solicitação.');
+    }
+
+    if (Array.isArray(res.boloes) && res.boloes.length > 0) {
+      state.boloes = res.boloes;
+    } else {
+      const alvo = (state.boloes || []).find(item => String(item.bolao_id) === bolaoId);
+      if (alvo) alvo.status_membro = res.status_membro || 'PENDENTE';
+    }
+
+    renderizarCarrosselBoloes();
+    renderizarCarrosselCompactoBoloes();
+    if (typeof renderMeusBoloesPerfil === 'function') renderMeusBoloesPerfil();
+
+    showMsg(
+      'solicitarBolaoFeedback',
+      `✅ ${escapeHtml(res.message || 'Solicitação enviada! Os administradores foram notificados.')}`,
+      'ok'
+    );
+    if (btn) btn.textContent = 'Solicitação enviada ✓';
+
+    setTimeout(() => {
+      fecharModalSolicitarBolao();
+    }, 1500);
+  } catch (err) {
+    showMsg('solicitarBolaoFeedback', escapeHtml(err.message || String(err)), 'err');
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Solicitar Aprovação';
+    }
+  }
+}
+
 function mostrarOverlayTrocaBolao(nomeBolao) {
   state.trocandoBolao = true;
   const modal = document.getElementById('bolaoLoadingModal');
@@ -1109,6 +1233,7 @@ function limparEstadoTemporarioBolao_() {
   state.devedoresAtuais = [];
   state.rankingHistorico = [];
   state.creditos = [];
+  state.comprovantes = [];
   state.meuCreditoDisponivel = 0;
   state.ocrPixPendente = null;
   state.configPix = { NOME_RECEBEDOR: '-', CHAVE_PIX: '-', URL_PORTAL: state.configPix.URL_PORTAL || '' };
@@ -1328,6 +1453,7 @@ window.addEventListener('keydown', e => {
     }
     fecharMenuLateral();
     fecharInfoModal();
+    fecharModalSolicitarBolao();
     if (typeof fecharModalCriarBolao === 'function') fecharModalCriarBolao();
     if (typeof fecharModalAdicionarMembro === 'function') fecharModalAdicionarMembro();
     if (typeof fecharModalPagamentosRodada === 'function') fecharModalPagamentosRodada();
@@ -1390,6 +1516,7 @@ function fazerLogout() {
   if (typeof fecharModalEditarPagamento === 'function') fecharModalEditarPagamento();
   ocultarOverlayTrocaBolao();
   fecharInfoModal();
+  fecharModalSolicitarBolao();
 
   localStorage.removeItem('bolao_ameba_user');
   localStorage.removeItem('bolao_ameba_pending_invite');
@@ -1401,6 +1528,7 @@ function fazerLogout() {
   state.boloesAdmin = [];
   state.membrosPorBolao = {};
   state.creditos = [];
+  state.comprovantes = [];
   state.meuCreditoDisponivel = 0;
   state.ocrPixPendente = null;
   state.dashboardCarregado = false;
@@ -1522,6 +1650,7 @@ async function carregarDashboard() {
     state.devedoresAtuais = res.devedoresAtuais || [];
     state.rankingHistorico = res.rankingHistorico || [];
     state.creditos = Array.isArray(res.creditos) ? res.creditos : [];
+    state.comprovantes = Array.isArray(res.comprovantes) ? res.comprovantes : [];
     if (res.meuCreditoDisponivel !== undefined && res.meuCreditoDisponivel !== null) {
       state.meuCreditoDisponivel = Number(res.meuCreditoDisponivel) || 0;
     } else {
