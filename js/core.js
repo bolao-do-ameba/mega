@@ -113,7 +113,7 @@ const INFO_MODAL_CONTENT = {
     html: '<p><strong>Rodada</strong> é cada conjunto de jogos apostados para um ou mais concursos.</p><p style="margin-top:8px;">Use os filtros no topo para visualizar os jogos agrupados <strong>Por Concurso</strong>, <strong>Por Rodada</strong> ou <strong>Tudo</strong>. Administradores podem lançar novas rodadas pelo botão <strong>＋ Nova Rodada</strong>.</p>'
   },
   jogos: {
-    titulo: '🎟️ Jogos por Concurso',
+    titulo: '🎟️ Concursos',
     html: '<p>Agrupa todos os jogos apostados por número de concurso. Bilhetes de <strong>Teimosinha</strong> (vários concursos seguidos) aparecem automaticamente em cada concurso em que valem.</p><p style="margin-top:8px;">Quando o resultado daquele concurso é publicado, os acertos acendem em verde e destacam <strong>Quadra</strong>, <strong>Quina</strong> e <strong>Sena</strong>. Administradores podem tocar em <strong>✏️</strong> para corrigir dezenas ou concursos.</p>'
   },
   rodadas: {
@@ -832,6 +832,64 @@ function atualizarIdentidadeBolao() {
   if (typeof renderMeusBoloesPerfil === 'function') renderMeusBoloesPerfil();
 }
 
+function obterResumoBolaoCard_(b) {
+  const isAtivo = String(b && b.bolao_id || '') === String(state.bolaoId || '');
+  const temCamposApi = b && (
+    b.valor_pendente !== undefined ||
+    b.total_jogos !== undefined ||
+    b.total_concursos !== undefined ||
+    b.total_rodadas !== undefined
+  );
+
+  let valorPendente = Number(b && b.valor_pendente || 0) || 0;
+  let totalJogos = parseInt(b && b.total_jogos, 10) || 0;
+  let totalConcursos = parseInt(b && b.total_concursos, 10) || 0;
+  let totalRodadas = parseInt(b && b.total_rodadas, 10) || 0;
+
+  // Para o bolão ativo já carregado, recalcula ao vivo a partir do estado atual
+  if (isAtivo && state.dashboardCarregado) {
+    const meuUid = String(state.user && state.user.id_usuario || '').trim();
+    const parseVal = v => {
+      if (typeof parseNumeroBR === 'function') return parseNumeroBR(v);
+      const s = String(v || '').trim().replace(/R\$/gi, '').replace(/\s+/g, '');
+      if (!s) return 0;
+      return s.includes(',') ? (parseFloat(s.replace(/\./g, '').replace(',', '.')) || 0) : (parseFloat(s) || 0);
+    };
+
+    valorPendente = Number(
+      (state.participacoes || [])
+        .filter(p => String(p.id_usuario || '').trim() === meuUid)
+        .reduce((acc, p) => acc + Math.max(0, parseVal(p.valor_devido) - parseVal(p.valor_pago)), 0)
+        .toFixed(2)
+    );
+
+    const setConcursos = new Set();
+    const setRodadas = new Set();
+    let somaJogos = 0;
+
+    (state.rodadas || []).forEach(r => {
+      const jogosR = Array.isArray(r.jogos) ? r.jogos : [];
+      somaJogos += jogosR.length;
+      const concs = obterConcursosDaRodadaLocal(r);
+      concs.forEach(c => setConcursos.add(c));
+      setRodadas.add(obterChaveAgrupamentoRodada_(r));
+    });
+
+    totalJogos = somaJogos;
+    totalConcursos = setConcursos.size;
+    totalRodadas = setRodadas.size;
+    return { disponivel: true, valorPendente, totalJogos, totalConcursos, totalRodadas };
+  }
+
+  return {
+    disponivel: Boolean(temCamposApi),
+    valorPendente: Number(valorPendente.toFixed(2)),
+    totalJogos,
+    totalConcursos,
+    totalRodadas
+  };
+}
+
 function renderizarCarrosselBoloes() {
   const track = document.getElementById('boloesCarouselTrack');
   const dotsWrap = document.getElementById('boloesCarouselDots');
@@ -893,6 +951,30 @@ function renderizarCarrosselBoloes() {
       ? `<span class="badge badge-amber">Ver status →</span>`
       : `<span class="btn-primary btn-sm">Abrir →</span>`;
 
+    const stats = !isPendente ? obterResumoBolaoCard_(b) : { disponivel: false };
+    const statsHtml = stats.disponivel
+      ? `
+        <div class="bolao-hero-stats">
+          <div class="bolao-stat-box">
+            <div class="bolao-stat-label">Pendente</div>
+            <div class="bolao-stat-value ${stats.valorPendente > 0 ? 'is-debt' : 'is-ok'}">${formatBRL(stats.valorPendente)}</div>
+          </div>
+          <div class="bolao-stat-box">
+            <div class="bolao-stat-label">Jogos</div>
+            <div class="bolao-stat-value">${stats.totalJogos}</div>
+          </div>
+          <div class="bolao-stat-box">
+            <div class="bolao-stat-label">Concursos</div>
+            <div class="bolao-stat-value">${stats.totalConcursos}</div>
+          </div>
+          <div class="bolao-stat-box">
+            <div class="bolao-stat-label">Rodadas</div>
+            <div class="bolao-stat-value">${stats.totalRodadas}</div>
+          </div>
+        </div>
+      `
+      : '';
+
     return `
       <button type="button"
         class="bolao-hero-card ${isAtivo ? 'active' : ''} ${isPendente ? 'pending' : ''}"
@@ -910,6 +992,7 @@ function renderizarCarrosselBoloes() {
             <span>•</span>
             <span>${papelLabel}</span>
           </div>
+          ${statsHtml}
         </div>
         <div class="bolao-hero-cta">
           <span class="muted">${ctaTexto}</span>
