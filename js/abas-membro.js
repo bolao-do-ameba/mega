@@ -1501,3 +1501,617 @@ async function salvarUsuarioCadastro() {
     showMsg('cadFeedback', err.message, 'err');
   }
 }
+
+
+// =========================================================================
+// EXPORTAR / COMPARTILHAR TABELA DO RESUMO (PNG OU PDF PARA WHATSAPP)
+// 100% LOCAL VIA HTML5 CANVAS + PDF BINÁRIO NATIVO (SEM CDNs EXTERNAS)
+// =========================================================================
+function abrirModalExportarResumo() {
+  const modal = document.getElementById('exportarResumoModal');
+  if (!modal) return;
+  const fb = document.getElementById('exportarResumoFeedback');
+  if (fb) fb.innerHTML = '';
+  document.getElementById('exportarResumoWaWrap')?.classList.add('hidden');
+
+  const btnPng = document.getElementById('btnExportarResumoPng');
+  const btnPdf = document.getElementById('btnExportarResumoPdf');
+  if (btnPng) btnPng.disabled = false;
+  if (btnPdf) btnPdf.disabled = false;
+
+  modal.classList.remove('hidden');
+}
+
+function fecharModalExportarResumo() {
+  document.getElementById('exportarResumoModal')?.classList.add('hidden');
+}
+
+window.addEventListener('keydown', e => {
+  if (e.key === 'Escape') {
+    fecharModalExportarResumo();
+  }
+});
+
+function formatarSaldoTextoPlano_(saldoNum) {
+  const val = Number((Number(saldoNum) || 0).toFixed(2));
+  if (val > 0) return '+' + formatBRL(val);
+  if (val < 0) return '-' + formatBRL(Math.abs(val));
+  return formatBRL(0);
+}
+
+function arredondarRetanguloCanvas_(ctx, x, y, w, h, r) {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+}
+
+function truncarTextoCanvas_(ctx, texto, maxLargura) {
+  const s = String(texto || '');
+  if (ctx.measureText(s).width <= maxLargura) return s;
+  let out = s;
+  while (out.length > 1 && ctx.measureText(out + '…').width > maxLargura) {
+    out = out.slice(0, -1);
+  }
+  return out + '…';
+}
+
+function gerarCanvasResumoTabela_() {
+  const dados = calcularDadosResumoPivot_();
+  const {
+    meses,
+    membros,
+    geralConsumo,
+    geralDeve,
+    geralCreditoDisp,
+    geralDepositado,
+    geralSaldo
+  } = dados;
+
+  const bolao = typeof obterBolaoAtivoLocal === 'function' ? obterBolaoAtivoLocal() : null;
+  const nomeBolao = (bolao && bolao.nome) ? String(bolao.nome) : 'Bolão do Ameba';
+  const corTema = typeof normalizarHexCor6 === 'function'
+    ? normalizarHexCor6(bolao && bolao.cor_tema, '#10b981')
+    : '#10b981';
+
+  const agora = new Date();
+  const dataGeracao = agora.toLocaleDateString('pt-BR') + ' ' + agora.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+
+  const pad = 28;
+  const colMembroW = 195;
+  const colMesW = 136;
+  const colTotalW = 132;
+
+  const larguraTabelaNatural = colMembroW + (meses.length * colMesW) + colTotalW;
+  const contentW = Math.max(760, larguraTabelaNatural);
+  const extraW = contentW - larguraTabelaNatural;
+  const colMembroFinalW = colMembroW + extraW;
+
+  const headerH = 74;
+  const kpiH = 72;
+  const gapAfterHeader = 16;
+  const gapAfterKpi = 18;
+  const theadH = 44;
+  const rowH = 54;
+  const footH = 56;
+  const footerNoteH = 30;
+
+  const linhasQtd = Math.max(1, membros.length);
+  const tableH = theadH + (linhasQtd * rowH) + (membros.length > 0 ? footH : 0);
+
+  const logicalW = contentW + (pad * 2);
+  const logicalH = pad + headerH + gapAfterHeader + kpiH + gapAfterKpi + tableH + footerNoteH + pad;
+
+  // Respeita limite seguro de área de canvas no iOS Safari (~12M px) mantendo 2x retina sempre que possível
+  const maxPixels = 12000000;
+  const scale = Math.min(2, Math.max(1, Math.sqrt(maxPixels / (logicalW * logicalH))));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(logicalW * scale);
+  canvas.height = Math.round(logicalH * scale);
+
+  const ctx = canvas.getContext('2d');
+  ctx.scale(scale, scale);
+
+  const fontBase = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif';
+
+  // Fundo principal
+  ctx.fillStyle = '#0b1320';
+  ctx.fillRect(0, 0, logicalW, logicalH);
+
+  // Card principal arredondado com borda lateral na cor do bolão
+  const cardX = pad - 10;
+  const cardY = pad - 10;
+  const cardW = logicalW - (pad - 10) * 2;
+  const cardH = logicalH - (pad - 10) * 2;
+
+  arredondarRetanguloCanvas_(ctx, cardX, cardY, cardW, cardH, 16);
+  ctx.fillStyle = '#131e31';
+  ctx.fill();
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = '#263859';
+  ctx.stroke();
+
+  // Faixa de destaque esquerda na cor do bolão
+  ctx.save();
+  arredondarRetanguloCanvas_(ctx, cardX, cardY, cardW, cardH, 16);
+  ctx.clip();
+  ctx.fillStyle = corTema;
+  ctx.fillRect(cardX, cardY, 6, cardH);
+  ctx.restore();
+
+  // Cabeçalho do relatório
+  let cursorY = pad + 4;
+  ctx.fillStyle = '#f1f5f9';
+  ctx.font = '800 22px ' + fontBase;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.fillText(truncarTextoCanvas_(ctx, 'Resumo — ' + nomeBolao, contentW - 140), pad + 6, cursorY);
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '600 13px ' + fontBase;
+  const subResumo = `${meses.length} mês${meses.length === 1 ? '' : 'es'} • ${membros.length} membro${membros.length === 1 ? '' : 's'} • Atualizado em ${dataGeracao}`;
+  ctx.fillText(subResumo, pad + 6, cursorY + 32);
+
+  // Legenda rápida no canto superior direito
+  ctx.textAlign = 'right';
+  ctx.font = '700 12px ' + fontBase;
+  ctx.fillStyle = '#f87171';
+  ctx.fillText('OUT = Gasto em jogos', pad + contentW - 4, cursorY + 6);
+  ctx.fillStyle = '#34d399';
+  ctx.fillText('IN = Depósito realizado', pad + contentW - 4, cursorY + 26);
+
+  // 4 KPI Boxes
+  cursorY = pad + headerH + gapAfterHeader;
+  const kpiGap = 12;
+  const kpiBoxW = (contentW - (kpiGap * 3)) / 4;
+  const kpis = [
+    { label: 'TOTAL GASTO', value: formatBRL(geralConsumo), color: '#f87171' },
+    { label: 'TOTAL DEPOSITADO', value: formatBRL(geralDepositado), color: '#34d399' },
+    { label: 'CRÉDITO EM CAIXA', value: formatBRL(geralCreditoDisp), color: '#38bdf8' },
+    { label: 'EM ABERTO', value: formatBRL(geralDeve), color: geralDeve > 0 ? '#f87171' : '#34d399' }
+  ];
+
+  kpis.forEach((k, idx) => {
+    const bx = pad + idx * (kpiBoxW + kpiGap);
+    arredondarRetanguloCanvas_(ctx, bx, cursorY, kpiBoxW, kpiH, 10);
+    ctx.fillStyle = '#0f172a';
+    ctx.fill();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = '#263859';
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '700 11px ' + fontBase;
+    ctx.fillText(k.label, bx + 12, cursorY + 12);
+
+    ctx.fillStyle = k.color;
+    ctx.font = '800 18px ' + fontBase;
+    ctx.fillText(k.value, bx + 12, cursorY + 34);
+  });
+
+  // Container da Tabela
+  const tblX = pad;
+  const tblY = cursorY + kpiH + gapAfterKpi;
+
+  ctx.save();
+  arredondarRetanguloCanvas_(ctx, tblX, tblY, contentW, tableH, 10);
+  ctx.fillStyle = '#0f172a';
+  ctx.fill();
+  ctx.clip();
+
+  // Cabeçalho da Tabela (THEAD)
+  ctx.fillStyle = '#15253d';
+  ctx.fillRect(tblX, tblY, contentW, theadH);
+
+  ctx.textBaseline = 'middle';
+  ctx.font = '800 12px ' + fontBase;
+  ctx.fillStyle = '#94a3b8';
+  ctx.textAlign = 'left';
+  ctx.fillText('MEMBRO', tblX + 14, tblY + theadH / 2);
+
+  let colX = tblX + colMembroFinalW;
+  ctx.textAlign = 'right';
+  meses.forEach(m => {
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillText(String(m.shortLabel || m.label || '').toUpperCase(), colX + colMesW - 12, tblY + theadH / 2);
+    colX += colMesW;
+  });
+
+  // Fundo especial da coluna Total no cabeçalho
+  ctx.fillStyle = '#172a45';
+  ctx.fillRect(colX, tblY, colTotalW, theadH);
+  ctx.fillStyle = '#34d399';
+  ctx.fillText('TOTAL', colX + colTotalW - 14, tblY + theadH / 2);
+
+  // Linha abaixo do cabeçalho
+  ctx.strokeStyle = '#263859';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(tblX, tblY + theadH);
+  ctx.lineTo(tblX + contentW, tblY + theadH);
+  ctx.stroke();
+
+  // Corpo da Tabela (TBODY)
+  let rowY = tblY + theadH;
+  if (membros.length === 0) {
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '600 14px ' + fontBase;
+    ctx.textAlign = 'left';
+    ctx.fillText('Nenhum membro encontrado neste bolão.', tblX + 14, rowY + rowH / 2);
+    rowY += rowH;
+  } else {
+    membros.forEach((u, idx) => {
+      ctx.fillStyle = idx % 2 === 0 ? '#0f172a' : '#131f33';
+      ctx.fillRect(tblX, rowY, contentW, rowH);
+
+      // Fundo destacado na coluna Total
+      const totalColX = tblX + colMembroFinalW + (meses.length * colMesW);
+      ctx.fillStyle = idx % 2 === 0 ? '#111c30' : '#152238';
+      ctx.fillRect(totalColX, rowY, colTotalW, rowH);
+
+      // Coluna Membro
+      const cotaSuffix = (u.cota_padrao !== null && !isNaN(u.cota_padrao))
+        ? ` (${String(u.cota_padrao).replace('.', ',')}c)`
+        : '';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.font = '700 14px ' + fontBase;
+      ctx.fillStyle = '#f1f5f9';
+      ctx.fillText(truncarTextoCanvas_(ctx, String(u.nome || '') + cotaSuffix, colMembroFinalW - 22), tblX + 14, rowY + rowH / 2);
+
+      // Colunas dos Meses (OUT vermelho em cima / IN verde embaixo)
+      let cx = tblX + colMembroFinalW;
+      ctx.textAlign = 'right';
+      meses.forEach(m => {
+        const cel = u.meses[m.key] || { consumo: 0, deposito: 0 };
+        const outVal = Number((cel.consumo || 0).toFixed(2));
+        const inVal = Number((cel.deposito || 0).toFixed(2));
+
+        ctx.font = (outVal > 0 ? '700' : '600') + ' 12.5px ' + fontBase;
+        ctx.fillStyle = outVal > 0 ? '#f87171' : '#64748b';
+        ctx.fillText('OUT - ' + formatBRL(outVal), cx + colMesW - 12, rowY + 17);
+
+        // Separador sutil entre OUT e IN
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(cx + 12, rowY + rowH / 2);
+        ctx.lineTo(cx + colMesW - 12, rowY + rowH / 2);
+        ctx.stroke();
+
+        ctx.font = (inVal > 0 ? '700' : '600') + ' 12.5px ' + fontBase;
+        ctx.fillStyle = inVal > 0 ? '#34d399' : '#64748b';
+        ctx.fillText('IN - ' + formatBRL(inVal), cx + colMesW - 12, rowY + 38);
+
+        cx += colMesW;
+      });
+
+      // Coluna Total (Saldo Total)
+      const saldo = Number((u.saldoTotal || 0).toFixed(2));
+      ctx.font = '800 14px ' + fontBase;
+      ctx.fillStyle = saldo > 0 ? '#34d399' : (saldo < 0 ? '#f87171' : '#94a3b8');
+      ctx.fillText(formatarSaldoTextoPlano_(saldo), totalColX + colTotalW - 14, rowY + rowH / 2);
+
+      // Borda inferior da linha
+      ctx.strokeStyle = '#223352';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(tblX, rowY + rowH);
+      ctx.lineTo(tblX + contentW, rowY + rowH);
+      ctx.stroke();
+
+      rowY += rowH;
+    });
+
+    // Rodapé da Tabela (Total Geral)
+    ctx.fillStyle = '#142238';
+    ctx.fillRect(tblX, rowY, contentW, footH);
+
+    const totalColX = tblX + colMembroFinalW + (meses.length * colMesW);
+    ctx.fillStyle = '#162942';
+    ctx.fillRect(totalColX, rowY, colTotalW, footH);
+
+    // Linha superior destacada no Total Geral
+    ctx.strokeStyle = 'rgba(16, 185, 129, 0.55)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(tblX, rowY + 1);
+    ctx.lineTo(tblX + contentW, rowY + 1);
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.font = '800 14px ' + fontBase;
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText('Total Geral', tblX + 14, rowY + footH / 2);
+
+    let fcx = tblX + colMembroFinalW;
+    ctx.textAlign = 'right';
+    meses.forEach(m => {
+      const outMes = Number((m.totalConsumo || 0).toFixed(2));
+      const inMes = Number((m.totalDepositoMes || 0).toFixed(2));
+
+      ctx.font = '800 12.5px ' + fontBase;
+      ctx.fillStyle = outMes > 0 ? '#f87171' : '#64748b';
+      ctx.fillText('OUT - ' + formatBRL(outMes), fcx + colMesW - 12, rowY + 18);
+
+      ctx.fillStyle = inMes > 0 ? '#34d399' : '#64748b';
+      ctx.fillText('IN - ' + formatBRL(inMes), fcx + colMesW - 12, rowY + 39);
+
+      fcx += colMesW;
+    });
+
+    ctx.font = '800 14.5px ' + fontBase;
+    ctx.fillStyle = geralSaldo > 0 ? '#34d399' : (geralSaldo < 0 ? '#f87171' : '#94a3b8');
+    ctx.fillText(formatarSaldoTextoPlano_(geralSaldo), totalColX + colTotalW - 14, rowY + footH / 2);
+  }
+
+  // Divisórias verticais (Membro | Meses | Total)
+  ctx.strokeStyle = '#263859';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(tblX + colMembroFinalW, tblY);
+  ctx.lineTo(tblX + colMembroFinalW, tblY + tableH);
+  ctx.stroke();
+
+  const linhaTotalX = tblX + colMembroFinalW + (meses.length * colMesW);
+  ctx.strokeStyle = 'rgba(16, 185, 129, 0.55)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(linhaTotalX, tblY);
+  ctx.lineTo(linhaTotalX, tblY + tableH);
+  ctx.stroke();
+
+  ctx.restore();
+
+  // Borda externa da tabela
+  arredondarRetanguloCanvas_(ctx, tblX, tblY, contentW, tableH, 10);
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = '#263859';
+  ctx.stroke();
+
+  // Rodapé discreto
+  ctx.fillStyle = '#64748b';
+  ctx.font = '600 11px ' + fontBase;
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'bottom';
+  ctx.fillText('Portal Bolão do Ameba • Resumo Financeiro', tblX + contentW - 2, logicalH - pad + 4);
+
+  return { canvas, nomeBolao, dados, dataGeracao };
+}
+
+function gerarPdfBlobDeCanvas_(canvas) {
+  const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.94);
+  const base64 = jpegDataUrl.split(',')[1];
+  const binStr = atob(base64);
+  const imgBytes = new Uint8Array(binStr.length);
+  for (let i = 0; i < binStr.length; i++) {
+    imgBytes[i] = binStr.charCodeAt(i);
+  }
+
+  const imgW = canvas.width;
+  const imgH = canvas.height;
+
+  // Página ajustada à proporção da tabela (paisagem ou retrato) sem nunca cortar colunas
+  const margin = 24;
+  const targetPageW = imgW >= imgH ? 842 : 595;
+  const drawW = targetPageW - (margin * 2);
+  const drawH = (imgH / imgW) * drawW;
+  const pageW = targetPageW;
+  const pageH = Math.max(260, drawH + (margin * 2));
+
+  const enc = str => {
+    const out = new Uint8Array(str.length);
+    for (let i = 0; i < str.length; i++) out[i] = str.charCodeAt(i) & 0xff;
+    return out;
+  };
+
+  const chunks = [];
+  let offset = 0;
+  const offsets = [0];
+
+  const pushBytes = arr => {
+    chunks.push(arr);
+    offset += arr.length;
+  };
+  const pushStr = s => pushBytes(enc(s));
+
+  pushStr('%PDF-1.4\n%\xFF\xFF\xFF\xFF\n');
+
+  // Obj 1: Catalog
+  offsets.push(offset);
+  pushStr('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+
+  // Obj 2: Pages
+  offsets.push(offset);
+  pushStr('2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n');
+
+  // Obj 3: Page
+  offsets.push(offset);
+  pushStr(
+    `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageW.toFixed(2)} ${pageH.toFixed(2)}] ` +
+    `/Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>\nendobj\n`
+  );
+
+  // Obj 4: Image XObject (JPEG / DCTDecode)
+  offsets.push(offset);
+  pushStr(
+    `4 0 obj\n<< /Type /XObject /Subtype /Image /Width ${imgW} /Height ${imgH} ` +
+    `/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${imgBytes.length} >>\nstream\n`
+  );
+  pushBytes(imgBytes);
+  pushStr('\nendstream\nendobj\n');
+
+  // Obj 5: Page Content Stream
+  const contentStream = `q\n${drawW.toFixed(2)} 0 0 ${drawH.toFixed(2)} ${margin.toFixed(2)} ${margin.toFixed(2)} cm\n/Im0 Do\nQ\n`;
+  offsets.push(offset);
+  pushStr(`5 0 obj\n<< /Length ${contentStream.length} >>\nstream\n${contentStream}endstream\nendobj\n`);
+
+  // Xref
+  const xrefOffset = offset;
+  pushStr(`xref\n0 ${offsets.length}\n0000000000 65535 f \n`);
+  for (let i = 1; i < offsets.length; i++) {
+    pushStr(String(offsets[i]).padStart(10, '0') + ' 00000 n \n');
+  }
+
+  pushStr(`trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`);
+
+  const totalLen = chunks.reduce((acc, c) => acc + c.length, 0);
+  const pdfBytes = new Uint8Array(totalLen);
+  let pos = 0;
+  chunks.forEach(c => {
+    pdfBytes.set(c, pos);
+    pos += c.length;
+  });
+
+  return new Blob([pdfBytes], { type: 'application/pdf' });
+}
+
+function canvasParaPngBlob_(canvas) {
+  return new Promise((resolve, reject) => {
+    if (typeof canvas.toBlob === 'function') {
+      canvas.toBlob(blob => {
+        if (blob) resolve(blob);
+        else reject(new Error('Falha ao gerar imagem PNG.'));
+      }, 'image/png');
+    } else {
+      try {
+        const dataUrl = canvas.toDataURL('image/png');
+        const bin = atob(dataUrl.split(',')[1]);
+        const arr = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+        resolve(new Blob([arr], { type: 'image/png' }));
+      } catch (err) {
+        reject(err);
+      }
+    }
+  });
+}
+
+function montarTextoResumoWhatsApp_(nomeBolao, dados) {
+  const linhas = [
+    `📊 *Resumo — ${nomeBolao}*`,
+    `• Total Gasto: ${formatBRL(dados.geralConsumo)}`,
+    `• Total Depositado: ${formatBRL(dados.geralDepositado)}`,
+    `• Crédito em Caixa: ${formatBRL(dados.geralCreditoDisp)}`,
+    `• Em Aberto: ${formatBRL(dados.geralDeve)}`,
+    ''
+  ];
+
+  (dados.membros || []).forEach(m => {
+    const saldoTxt = formatarSaldoTextoPlano_(m.saldoTotal);
+    const icone = m.saldoTotal < 0 ? '🔴' : (m.saldoTotal > 0 ? '🟢' : '⚪');
+    linhas.push(`${icone} *${m.nome}*: ${saldoTxt}`);
+  });
+
+  return linhas.join('\n');
+}
+
+function abrirWhatsAppResumoTexto() {
+  const bolao = typeof obterBolaoAtivoLocal === 'function' ? obterBolaoAtivoLocal() : null;
+  const nomeBolao = (bolao && bolao.nome) ? String(bolao.nome) : 'Bolão do Ameba';
+  const dados = calcularDadosResumoPivot_();
+  const texto = montarTextoResumoWhatsApp_(nomeBolao, dados);
+  window.open('https://wa.me/?text=' + encodeURIComponent(texto), '_blank', 'noopener');
+}
+
+function dispararDownloadBlob_(blob, nomeArquivo) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = nomeArquivo;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => {
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }, 1500);
+}
+
+async function exportarResumoTabela(formato) {
+  const fmt = formato === 'pdf' ? 'pdf' : 'png';
+  const btnPng = document.getElementById('btnExportarResumoPng');
+  const btnPdf = document.getElementById('btnExportarResumoPdf');
+  const waWrap = document.getElementById('exportarResumoWaWrap');
+
+  if (btnPng) btnPng.disabled = true;
+  if (btnPdf) btnPdf.disabled = true;
+  if (waWrap) waWrap.classList.add('hidden');
+
+  showMsg('exportarResumoFeedback', `Gerando ${fmt.toUpperCase()} do Resumo...`, 'warn');
+
+  try {
+    const { canvas, nomeBolao, dados } = gerarCanvasResumoTabela_();
+    const slugBolao = String(nomeBolao || 'bolao')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '') || 'bolao';
+
+    const hoje = new Date();
+    const dataArq = `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, '0')}-${String(hoje.getDate()).padStart(2, '0')}`;
+    const ext = fmt === 'pdf' ? 'pdf' : 'png';
+    const mime = fmt === 'pdf' ? 'application/pdf' : 'image/png';
+    const nomeArquivo = `resumo_${slugBolao}_${dataArq}.${ext}`;
+
+    const blob = fmt === 'pdf'
+      ? gerarPdfBlobDeCanvas_(canvas)
+      : await canvasParaPngBlob_(canvas);
+
+    const textoShare = `📊 Resumo — ${nomeBolao} (Gasto: ${formatBRL(dados.geralConsumo)} | Depositado: ${formatBRL(dados.geralDepositado)} | Em aberto: ${formatBRL(dados.geralDeve)})`;
+
+    // No celular (iOS Safari / Android Chrome), abre o menu nativo já com o arquivo anexado para escolher o WhatsApp
+    let compartilhouNativo = false;
+    if (typeof File === 'function' && navigator.share) {
+      const arquivo = new File([blob], nomeArquivo, { type: mime });
+      const podeArquivos = typeof navigator.canShare === 'function'
+        ? navigator.canShare({ files: [arquivo] })
+        : false;
+
+      if (podeArquivos) {
+        try {
+          await navigator.share({
+            files: [arquivo],
+            title: `Resumo — ${nomeBolao}`,
+            text: textoShare
+          });
+          compartilhouNativo = true;
+          showMsg('exportarResumoFeedback', `✅ ${ext.toUpperCase()} pronto e enviado para compartilhamento!`, 'ok');
+        } catch (shareErr) {
+          if (shareErr && shareErr.name === 'AbortError') {
+            document.getElementById('exportarResumoFeedback').innerHTML = '';
+            return;
+          }
+          // Se o navegador recusou o share nativo, cai para o download automático abaixo
+        }
+      }
+    }
+
+    if (!compartilhouNativo) {
+      dispararDownloadBlob_(blob, nomeArquivo);
+      showMsg(
+        'exportarResumoFeedback',
+        `✅ <strong>${escapeHtml(nomeArquivo)}</strong> baixado! Agora é só anexar o arquivo no WhatsApp (ou toque abaixo para abrir o WhatsApp com o texto resumo).`,
+        'ok'
+      );
+      if (waWrap) waWrap.classList.remove('hidden');
+    }
+  } catch (err) {
+    showMsg('exportarResumoFeedback', 'Erro ao gerar arquivo: ' + escapeHtml(err && err.message ? err.message : String(err)), 'err');
+  } finally {
+    if (btnPng) btnPng.disabled = false;
+    if (btnPdf) btnPdf.disabled = false;
+  }
+}
