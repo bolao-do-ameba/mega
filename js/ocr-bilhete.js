@@ -614,7 +614,7 @@ function normalizarDataBilheteCaixa(textoBruto) {
   };
 
   const mCaixa = textoNorm.match(
-    /\b([0-3OQØD][0-9OQØD]|[0-9])\s*[\/.-]?\s*(JAN|FEV|FEB|MAR|ABR|APR|MAI|MAY|JUN|JUL|AG[O0]|AUG|SET|SEP|[O0]UT|[O0]CT|N[O0]V|DEZ|DEC)\s*[\/.-]?\s*([12][0-9OQØD]{3})\b/
+    /\b([0-3OQØDIL|!][0-9OQØDIL|!]|[0-9])\s*[\/.-]?\s*(JAN|FEV|FEB|MAR|ABR|APR|MAI|MAY|JUN|JUL|AG[O0]|AUG|SET|SEP|[O0]UT|[O0]CT|N[O0]V|DEZ|DEC)\s*[\/.-]?\s*([12][0-9OQØDIL|!]{3})\b/
   );
   if (mCaixa) {
     const dia = parseInt(corrigirDigitosTokenBilhete(mCaixa[1]), 10);
@@ -780,6 +780,46 @@ function extrairDezenasDeFaixaJogo(textoFaixa) {
     return unicos.map(n => String(n).padStart(2, '0'));
   }
   return [];
+}
+
+// A faixa do volante contém uma única linha de dezenas. PSM 7 costuma preservar
+// melhor o espaçamento nessa geometria; PSM 6 e o recorte em tons de cinza ficam
+// como alternativas para fotos inclinadas, desfocadas ou com pouco contraste.
+async function lerDezenasDaFaixaBilhete(bw, w, h, baseCanvas, x1, y1, x2, y2) {
+  const margemY = Math.max(8, Math.round((y2 - y1 + 1) * 0.10));
+  const faixaY1 = Math.max(0, y1 - margemY);
+  const faixaY2 = Math.min(h - 1, y2 + margemY);
+  const recorte = montarCanvasRecorteLimpo(bw, w, h, x1, faixaY1, x2, faixaY2, true);
+
+  const ler = async (canvas, psm) => {
+    const texto = await rodarTesseractBilhete(canvas, {
+      psm,
+      whitelist: '0123456789 '
+    });
+    return { texto, dezenas: extrairDezenasDeFaixaJogo(texto) };
+  };
+
+  let melhor = await ler(recorte.canvas, '7');
+  if (melhor.dezenas.length >= 6) {
+    return { ...melhor, zerosLimpos: recorte.zerosLimpos, modo: 'binarizado/psm7' };
+  }
+
+  const binarizadoPsm6 = await ler(recorte.canvas, '6');
+  if (binarizadoPsm6.dezenas.length > melhor.dezenas.length) melhor = binarizadoPsm6;
+  if (melhor.dezenas.length >= 6) {
+    return { ...melhor, zerosLimpos: recorte.zerosLimpos, modo: 'binarizado/psm6' };
+  }
+
+  const suave = gerarCanvasContrasteSuaveRecorte(baseCanvas, x1, faixaY1, x2, faixaY2);
+  const suavePsm7 = await ler(suave, '7');
+  if (suavePsm7.dezenas.length > melhor.dezenas.length) melhor = suavePsm7;
+  if (melhor.dezenas.length >= 6) {
+    return { ...melhor, zerosLimpos: recorte.zerosLimpos, modo: 'contraste/psm7' };
+  }
+
+  const suavePsm6 = await ler(suave, '6');
+  if (suavePsm6.dezenas.length > melhor.dezenas.length) melhor = suavePsm6;
+  return { ...melhor, zerosLimpos: recorte.zerosLimpos, modo: 'alternativas' };
 }
 
 function extrairJogosBilheteLocal(textoBruto) {
@@ -1072,6 +1112,7 @@ async function executarOcrBilheteDeFonte(fonte, loteInfo = null) {
       const tracejadas = detectarLinhasTracejadasBilhete(bw, w, h, px0, px1);
 
       logsOcr.push(`Dimensões: ${w}x${h} | Papel X: ${px0}..${px1} | Linhas tracejadas: ${tracejadas.length}`);
+      let complementarComOCRCompleto = false;
 
       // MODO 1 (PRECISÃO MÁXIMA): Bilhete físico Caixa com linhas tracejadas separando os jogos
       if (tracejadas.length >= 2) {
@@ -1101,29 +1142,15 @@ async function executarOcrBilheteDeFonte(fonte, loteInfo = null) {
           progTxt.textContent = `Lendo Jogo ${i + 1} de ${faixasJogos.length} (limpando zeros cortados)...`;
 
           const faixa = faixasJogos[i];
-          // Recorta exatamente na largura dos tracejados (exclui letras A/B/C e bordas azuis)
-          const recorte = montarCanvasRecorteLimpo(bw, w, h, dashX1 - 6, faixa.y1, dashX2 + 6, faixa.y2, true);
-          let txtJogo = await rodarTesseractBilhete(recorte.canvas, {
-            psm: '6',
-            whitelist: '0123456789 '
-          });
-          let dezenas = extrairDezenasDeFaixaJogo(txtJogo);
+          // Exclui letras A/B/C e bordas azuis; a margem vertical absorve a inclinação do papel.
+          const leitura = await lerDezenasDaFaixaBilhete(
+            bw, w, h, baseCanvas,
+            dashX1 - 6, faixa.y1, dashX2 + 6, faixa.y2
+          );
+          const txtJogo = leitura.texto || '';
+          const dezenas = leitura.dezenas;
 
-          // Se falhou na primeira leitura da faixa, tenta contraste suave naquela faixa
-          if (dezenas.length < 6) {
-            const softCanvas = gerarCanvasContrasteSuaveRecorte(baseCanvas, dashX1 - 6, faixa.y1, dashX2 + 6, faixa.y2);
-            const txtSoft = await rodarTesseractBilhete(softCanvas, {
-              psm: '6',
-              whitelist: '0123456789 '
-            });
-            const dezSoft = extrairDezenasDeFaixaJogo(txtSoft);
-            if (dezSoft.length >= 6) {
-              dezenas = dezSoft;
-              txtJogo = `${txtJogo.trim()} | [soft]: ${txtSoft.trim()}`;
-            }
-          }
-
-          logsOcr.push(`Jogo #${i + 1} (y=${faixa.y1}..${faixa.y2}, Ø limpos=${recorte.zerosLimpos}): "${txtJogo.trim()}" => [${dezenas.join(' ')}]`);
+          logsOcr.push(`Jogo #${i + 1} (y=${faixa.y1}..${faixa.y2}, Ø limpos=${leitura.zerosLimpos}, ${leitura.modo}): "${txtJogo.trim()}" => [${dezenas.join(' ')}]`);
           if (dezenas.length >= 6) {
             jogosLidos.push(dezenas);
           }
@@ -1136,7 +1163,7 @@ async function executarOcrBilheteDeFonte(fonte, loteInfo = null) {
 
         const ultimoDash = tracejadas[tracejadas.length - 1];
         const footerY1 = ultimoDash.y2 + 3;
-        const footerY2 = Math.min(h - 1, ultimoDash.y2 + Math.round(h * 0.17));
+        const footerY2 = Math.min(h - 1, ultimoDash.y2 + Math.round(h * 0.24));
         const footerX1 = px0 + Math.floor(pw * 0.05);
         const footerX2 = px1 - Math.floor(pw * 0.05);
 
@@ -1149,7 +1176,7 @@ async function executarOcrBilheteDeFonte(fonte, loteInfo = null) {
         let dataInfo = normalizarDataBilheteCaixa(txtFooter);
 
         // Se faltou concurso, valor ou data no rodapé, tenta contraste suave no rodapé + cabeçalho acima do 1º tracejado
-        if (!conc.concursoInicio || valorTotal === null || !dataInfo.data_bilhete) {
+        if (!conc.concursoInicio || valorTotal === null) {
           const softFooter = gerarCanvasContrasteSuaveRecorte(baseCanvas, footerX1, footerY1, footerX2, footerY2);
           const txtFooterSoft = await rodarTesseractBilhete(softFooter, { psm: '6' });
           logsOcr.push(`--- RODAPÉ (soft) ---\n${txtFooterSoft.trim()}`);
@@ -1157,6 +1184,39 @@ async function executarOcrBilheteDeFonte(fonte, loteInfo = null) {
           if (!conc.concursoInicio) conc = extrairConcursosBilheteLocal(txtFooterSoft);
           if (valorTotal === null) valorTotal = extrairValorTotalBilheteLocal(txtFooterSoft);
           if (!dataInfo.data_bilhete) dataInfo = normalizarDataBilheteCaixa(txtFooterSoft);
+        }
+
+        if (!conc.concursoInicio || valorTotal === null) {
+          const textoFooterEsparso = await rodarTesseractBilhete(recorteFooter.canvas, { psm: '11' });
+          logsOcr.push(`--- RODAPÉ (texto esparso) ---\n${textoFooterEsparso.trim()}`);
+          if (!conc.concursoInicio) conc = extrairConcursosBilheteLocal(textoFooterEsparso);
+          if (valorTotal === null) valorTotal = extrairValorTotalBilheteLocal(textoFooterEsparso);
+          if (!dataInfo.data_bilhete) dataInfo = normalizarDataBilheteCaixa(textoFooterEsparso);
+        }
+
+        // Em alguns comprovantes o Tesseract separa "CONC" do intervalo e
+        // "TOTAL" do preço. Lê os dois lados do rodapé em recortes menores.
+        const alturaFooter = Math.max(1, footerY2 - footerY1 + 1);
+        if (!conc.concursoInicio) {
+          const concY2 = Math.min(footerY2, footerY1 + Math.round(alturaFooter * 0.68));
+          const recorteConc = montarCanvasRecorteLimpo(
+            bw, w, h, footerX1, footerY1, px0 + Math.floor(pw * 0.82), concY2, false
+          );
+          const textoConc = await rodarTesseractBilhete(recorteConc.canvas, { psm: '6' });
+          logsOcr.push(`--- RODAPÉ CONCURSO ---\n${textoConc.trim()}`);
+          conc = extrairConcursosBilheteLocal(textoConc);
+        }
+        if (valorTotal === null) {
+          const valorY1 = Math.min(footerY2, footerY1 + Math.round(alturaFooter * 0.32));
+          const recorteValor = montarCanvasRecorteLimpo(
+            bw, w, h, px0 + Math.floor(pw * 0.36), valorY1, footerX2, footerY2, false
+          );
+          const textoValor = await rodarTesseractBilhete(recorteValor.canvas, {
+            psm: '6',
+            whitelist: 'R$0123456789,. '
+          });
+          logsOcr.push(`--- RODAPÉ VALOR ---\n${textoValor.trim()}`);
+          valorTotal = extrairValorTotalBilheteLocal(textoValor);
         }
 
         if (!dataInfo.data_bilhete) {
@@ -1167,6 +1227,14 @@ async function executarOcrBilheteDeFonte(fonte, loteInfo = null) {
           const txtHead = await rodarTesseractBilhete(recorteHead.canvas, { psm: '6' });
           logsOcr.push(`--- CABEÇALHO (Ø limpos=${recorteHead.zerosLimpos}) ---\n${txtHead.trim()}`);
           dataInfo = normalizarDataBilheteCaixa(txtHead);
+
+          if (!dataInfo.data_bilhete) {
+            const headX2 = px0 + Math.floor(pw * 0.58);
+            const headEsquerda = gerarCanvasContrasteSuaveRecorte(baseCanvas, px0, headY1, headX2, headY2);
+            const textoData = await rodarTesseractBilhete(headEsquerda, { psm: '7' });
+            logsOcr.push(`--- CABEÇALHO DATA (soft/psm7) ---\n${textoData.trim()}`);
+            dataInfo = normalizarDataBilheteCaixa(textoData);
+          }
         }
 
         resultado = {
@@ -1179,10 +1247,14 @@ async function executarOcrBilheteDeFonte(fonte, loteInfo = null) {
           dataBilhete: dataInfo.data_bilhete,
           dataBilheteRaw: dataInfo.data_bilhete_raw
         };
+        complementarComOCRCompleto = jogosLidos.length < faixasJogos.length;
       }
 
       // MODO 2 (FALLBACK): se não detectou tracejados (ex.: print digital ou foto sem tracejado)
-      if (!resultado || resultado.jogos.length === 0) {
+      if (
+        !resultado || resultado.jogos.length === 0 || complementarComOCRCompleto ||
+        !resultado.concursoInicio || resultado.valorTotal === null || !resultado.dataBilhete
+      ) {
         progBar.style.width = '30%';
         progTxt.textContent = 'Lendo bilhete completo (limpando zeros cortados)...';
 
@@ -1204,6 +1276,16 @@ async function executarOcrBilheteDeFonte(fonte, loteInfo = null) {
           });
           logsOcr.push(`--- FALLBACK SOFT ---\n${texto2.trim()}`);
           resFull = mesclarResultadosOCR(resFull, parsearBilheteCaixaLocal(texto2));
+        }
+
+        if (resFull.jogos.length === 0 || !resFull.concursoInicio || resFull.valorTotal === null || !resFull.dataBilhete) {
+          progTxt.textContent = 'Tentando leitura por blocos de texto...';
+          const texto3 = await rodarTesseractBilhete(recorteFull.canvas, { psm: '11' }, p => {
+            progBar.style.width = Math.round(82 + p * 15) + '%';
+            progTxt.textContent = `OCR por blocos: ${Math.round(p * 100)}%`;
+          });
+          logsOcr.push(`--- FALLBACK BLOCOS (PSM 11) ---\n${texto3.trim()}`);
+          resFull = mesclarResultadosOCR(resFull, parsearBilheteCaixaLocal(texto3));
         }
 
         resultado = resultado ? mesclarResultadosOCR(resultado, resFull) : resFull;
