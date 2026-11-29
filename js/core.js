@@ -18,6 +18,10 @@ let state = {
   resultados: [],
   devedoresAtuais: [],
   rankingHistorico: [],
+  creditos: [],
+  meuCreditoDisponivel: 0,
+  ocrPixPendente: null,
+  modoLeitorPag: 'ocr',
   pendenciaSelecionada: null,
   arquivoAtual: null,
   sugestaoCadastroAtual: '',
@@ -89,16 +93,20 @@ const INFO_MODAL_CONTENT = {
     html: '<p>Receba avisos no celular quando sair resultado novo da Mega-Sena (incluindo alertas de Quadra, Quina e Sena), lembrete diário de cota em aberto e aprovação de convite.</p><ul><li><strong>iPhone (Safari):</strong> Compartilhar → <em>Adicionar à Tela de Início</em> → abra pelo ícone e toque em <strong>🔔 Push</strong>.</li><li><strong>Android (Chrome):</strong> abra no Chrome (fora do WhatsApp), toque em <strong>🔔 Push</strong> e clique em Permitir.</li></ul>'
   },
   pix: {
-    titulo: '💸 Chave Pix do Bolão',
-    html: '<p>Use o botão <strong>Copiar Pix</strong> para transferir sua cota ao recebedor deste bolão. Após pagar, anexe o comprovante na pendência correspondente logo abaixo.</p>'
+    titulo: '💸 Pix, Pagamentos & Crédito',
+    html: '<p>Use o botão <strong>Copiar Pix</strong> para transferir ao recebedor deste bolão.</p><p style="margin-top:8px;">Toque em <strong>＋ Pagar / Crédito</strong> (ou em uma pendência abaixo) para registrar o pagamento de uma dívida ou adicionar <strong>crédito antecipado</strong> — anexando o comprovante (OCR) ou cadastrando manualmente.</p>'
+  },
+  credito: {
+    titulo: '💰 Crédito Antecipado',
+    html: '<p>Você pode transferir um valor maior que suas pendências atuais (ou adiantar um valor sem dívidas em aberto). O excedente fica salvo como <strong>crédito disponível</strong> neste bolão e é abatido automaticamente nas próximas rodadas lançadas.</p>'
   },
   pendencias: {
     titulo: '📌 Pendências em Aberto',
     html: '<p>Lista todos os concursos em que você ainda possui saldo a pagar neste bolão. Toque em <strong>Anexar</strong> para enviar o comprovante e dar baixa automática.</p>'
   },
   comprovante: {
-    titulo: '🧾 Leitor de Comprovante Pix',
-    html: '<p>Envie o PDF ou print do comprovante (até 10 MB). A leitura roda localmente no seu aparelho (sem IA) e valida:</p><ul><li>Valor exato da pendência;</li><li>Nome do recebedor ou chave Pix;</li><li>ID único da transação (antifraude);</li><li>Bloqueio automático de agendamentos.</li></ul><p style="margin-top:8px;">Aprovado, o sistema registra a baixa na hora e guarda uma cópia no Google Drive do bolão.</p>'
+    titulo: '🧾 Registrar Pagamento ou Crédito',
+    html: '<p>Você pode registrar seu pagamento de duas formas:</p><ul><li><strong>Comprovante (OCR):</strong> envie o PDF ou print (até 10 MB) para ler valor, recebedor e ID automaticamente;</li><li><strong>Cadastro Manual:</strong> informe valor, data e observação (com comprovante opcional).</li></ul><p style="margin-top:8px;">Se o valor informado for maior que a pendência selecionada, a diferença quita outras pendências ou vira <strong>crédito automático</strong> para as próximas rodadas.</p>'
   },
   jogos_rodadas: {
     titulo: '🎟️ Rodadas & Concursos',
@@ -110,7 +118,7 @@ const INFO_MODAL_CONTENT = {
   },
   rodadas: {
     titulo: '🎱 Rodadas',
-    html: '<p>Lista cada rodada registrada com suas dezenas apostadas, concursos vinculados, valor total e conferência automática dos resultados.</p><p style="margin-top:8px;">Administradores podem conferir ou dar baixa nos pagamentos pelo botão <strong>💳 Pagamentos</strong>, editar a rodada em <strong>✏️</strong> ou excluir em <strong>🗑️</strong>.</p>'
+    html: '<p>Agrupa automaticamente todos os jogos do mesmo intervalo de concursos (ex.: <strong>3087 a 3090</strong>) em um único card, exibindo o valor total gasto no selo vermelho e a seta de expandir/retrair no topo.</p><p style="margin-top:8px;">Administradores podem conferir pagamentos em <strong>💳 Pagamentos</strong>, editar em <strong>✏️</strong> ou excluir em <strong>🗑️</strong>.</p>'
   },
   resumo: {
     titulo: '📊 Resumo por Membro e Mês',
@@ -138,7 +146,7 @@ const INFO_MODAL_CONTENT = {
   },
   admin_rodada: {
     titulo: '➕ Nova Rodada',
-    html: '<p>Cadastre uma rodada com um ou mais jogos para um ou mais concursos (Teimosinha).</p><p style="margin-top:8px;">O valor total gasto é dividido automaticamente conforme a <strong>cota padrão configurada para cada membro</strong> neste bolão (em <strong>Admin → Bolões → Membros</strong>).</p>'
+    html: '<p>Informe o concurso inicial e final, escolha a data no calendário e adicione os jogos (por 1 ou mais fotos, câmera ao vivo ou manual).</p><p style="margin-top:8px;">Todos os membros entram automaticamente com a <strong>cota configurada neste bolão</strong>. Se já existir uma rodada com o mesmo intervalo de concursos, os novos jogos e o valor são somados automaticamente na mesma rodada.</p>'
   },
   admin_ocr: {
     titulo: '📷 Múltiplas Fotos, OCR & Seletor 01–60',
@@ -526,11 +534,71 @@ function obterConcursosDaRodadaLocal(rodada) {
 }
 
 function obterDisplayConcursoRodada(rodada) {
-  if (rodada.concurso_display) return String(rodada.concurso_display);
   const lista = obterConcursosDaRodadaLocal(rodada);
-  if (lista.length === 0) return '';
   if (lista.length === 1) return lista[0];
-  return `${lista[0]} a ${lista[lista.length - 1]}`;
+  if (lista.length > 1) return `${lista[0]} a ${lista[lista.length - 1]}`;
+  if (rodada && rodada.concurso_display) return String(rodada.concurso_display);
+  return '';
+}
+
+function formatarDescricaoRodadaConcursos_(concursoIni, concursoFim, fallback = '') {
+  const ini = parseInt(String(concursoIni || '').replace(/\D/g, ''), 10);
+  const fimRaw = parseInt(String(concursoFim || '').replace(/\D/g, ''), 10);
+  if (!isNaN(ini) && ini > 0) {
+    const fim = (!isNaN(fimRaw) && fimRaw >= ini) ? fimRaw : ini;
+    return `${ini} a ${fim}`;
+  }
+  return String(fallback || '').trim();
+}
+
+function obterTituloPadraoRodada_(rodada) {
+  if (!rodada) return 'Rodada';
+  const lista = obterConcursosDaRodadaLocal(rodada);
+  if (lista.length > 0) {
+    return `${lista[0]} a ${lista[lista.length - 1]}`;
+  }
+  return String(rodada.descricao || rodada.id_rodada || 'Rodada').trim();
+}
+
+function obterChaveAgrupamentoRodada_(rodada) {
+  if (!rodada) return '';
+  const lista = obterConcursosDaRodadaLocal(rodada);
+  if (lista.length > 0) {
+    return `${lista[0]}_${lista[lista.length - 1]}`;
+  }
+  return 'id_' + String(rodada.id_rodada || '');
+}
+
+function dataBRParaISO_(dataStr) {
+  const s = String(dataStr || '').trim();
+  if (!s) return '';
+  const mISO = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (mISO) return `${mISO[1]}-${mISO[2]}-${mISO[3]}`;
+  const mBR = s.match(/(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})/);
+  if (mBR) {
+    return `${mBR[3]}-${String(mBR[2]).padStart(2, '0')}-${String(mBR[1]).padStart(2, '0')}`;
+  }
+  return '';
+}
+
+function dataISOParaBR_(dataStr) {
+  const s = String(dataStr || '').trim();
+  if (!s) return '';
+  const mBR = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (mBR) {
+    return `${String(mBR[1]).padStart(2, '0')}/${String(mBR[2]).padStart(2, '0')}/${mBR[3]}`;
+  }
+  const mISO = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (mISO) return `${mISO[3]}/${mISO[2]}/${mISO[1]}`;
+  return s;
+}
+
+function hojeISO_() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
 }
 
 function parsearJogosTexto(texto) {
@@ -670,17 +738,79 @@ function usuarioEhAdminNoBolao() {
 
 function atualizarVisibilidadeTopoPorAba(tabId) {
   const aba = tabId || state.abaAtual || 'tabInicio';
-  const mostrarResultado = ABAS_COM_RESULTADO.has(aba);
+  const mostrarOperacional = ABAS_COM_RESULTADO.has(aba);
 
   const bannerMega = document.getElementById('cardUltimoResultado');
   if (bannerMega) {
-    bannerMega.classList.toggle('hidden', !mostrarResultado);
+    bannerMega.classList.toggle('hidden', !mostrarOperacional);
   }
+
+  const compactWrap = document.getElementById('bolaoCompactCarouselWrap');
+  if (compactWrap) {
+    const temBoloes = (state.boloes || []).some(b =>
+      ['APROVADO', 'PENDENTE'].includes(String(b.status_membro || '').toUpperCase())
+    );
+    compactWrap.classList.toggle('hidden', !mostrarOperacional || !temBoloes);
+  }
+
+  document.querySelectorAll('#topQuickNav .top-quick-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.tab === aba);
+  });
 
   const brandTitle = document.getElementById('headerBrandTitle');
   const bolao = obterBolaoAtivoLocal();
   if (brandTitle) {
     brandTitle.textContent = (aba === 'tabInicio' || !bolao) ? 'Bolão do Ameba' : bolao.nome;
+  }
+}
+
+function renderizarCarrosselCompactoBoloes() {
+  const track = document.getElementById('bolaoCompactCarouselTrack');
+  if (!track) return;
+
+  const visiveis = (state.boloes || []).filter(b =>
+    ['APROVADO', 'PENDENTE'].includes(String(b.status_membro || '').toUpperCase())
+  );
+
+  if (visiveis.length === 0) {
+    track.innerHTML = '';
+    return;
+  }
+
+  track.innerHTML = visiveis.map(b => {
+    const idEnc = encodeURIComponent(String(b.bolao_id || ''));
+    const statusMembro = String(b.status_membro || '').toUpperCase();
+    const isAtivo = String(b.bolao_id) === String(state.bolaoId);
+    const isPendente = statusMembro === 'PENDENTE';
+    const cor = normalizarHexCor6(b.cor_tema, '#10b981');
+    const subTxt = isPendente
+      ? 'Pendente'
+      : (isAtivo ? 'Selecionado' : (String(b.tipo || 'FREQUENTE').toUpperCase() === 'COMEMORATIVO' ? 'Comemorativo' : 'Frequente'));
+
+    const onclickFn = isPendente
+      ? `abrirPendenteDoCarrossel('${idEnc}')`
+      : `trocarBolaoAtivo('${idEnc}', true)`;
+
+    return `
+      <button type="button"
+        class="bolao-compact-card ${isAtivo ? 'active' : ''}"
+        style="--card-accent:${cor}"
+        data-bolao-id="${escapeHtml(b.bolao_id)}"
+        onclick="${onclickFn}">
+        <div style="min-width:0; flex:1;">
+          <div class="bolao-compact-name">🍀 ${escapeHtml(b.nome)}</div>
+          <div class="bolao-compact-sub">${escapeHtml(subTxt)}</div>
+        </div>
+        ${isAtivo ? '<span class="badge badge-green">ATIVO</span>' : (isPendente ? '<span class="badge badge-amber">⏳</span>' : '')}
+      </button>
+    `;
+  }).join('');
+
+  const ativoEl = track.querySelector('.bolao-compact-card.active');
+  if (ativoEl && ABAS_COM_RESULTADO.has(state.abaAtual)) {
+    setTimeout(() => {
+      try { ativoEl.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' }); } catch (_) {}
+    }, 30);
   }
 }
 
@@ -698,6 +828,7 @@ function atualizarIdentidadeBolao() {
 
   atualizarVisibilidadeTopoPorAba(state.abaAtual);
   renderizarCarrosselBoloes();
+  renderizarCarrosselCompactoBoloes();
   if (typeof renderMeusBoloesPerfil === 'function') renderMeusBoloesPerfil();
 }
 
@@ -892,6 +1023,9 @@ function limparEstadoTemporarioBolao_() {
   state.participacoes = [];
   state.devedoresAtuais = [];
   state.rankingHistorico = [];
+  state.creditos = [];
+  state.meuCreditoDisponivel = 0;
+  state.ocrPixPendente = null;
   state.configPix = { NOME_RECEBEDOR: '-', CHAVE_PIX: '-', URL_PORTAL: state.configPix.URL_PORTAL || '' };
   try { localStorage.removeItem('bolao_ameba_pix_override'); } catch (_) {}
   document.getElementById('cardAdminRodada')?.classList.add('hidden');
@@ -1006,6 +1140,14 @@ function atualizarBadgesEPermissoes() {
 // AUTENTICAÇÃO, SESSÃO E NAVEGAÇÃO
 // =========================================================================
 window.addEventListener('DOMContentLoaded', async () => {
+  const hdrEl = document.getElementById('appHeader');
+  const qNavEl = document.getElementById('topQuickNav');
+  if (hdrEl && qNavEl && typeof MutationObserver === 'function') {
+    new MutationObserver(() => {
+      qNavEl.classList.toggle('hidden', hdrEl.classList.contains('hidden'));
+    }).observe(hdrEl, { attributes: true, attributeFilter: ['class'] });
+  }
+
   const track = document.getElementById('boloesCarouselTrack');
   if (track) {
     track.addEventListener('scroll', sincronizarDotsCarrossel, { passive: true });
@@ -1173,6 +1315,9 @@ function fazerLogout() {
   state.boloes = [];
   state.boloesAdmin = [];
   state.membrosPorBolao = {};
+  state.creditos = [];
+  state.meuCreditoDisponivel = 0;
+  state.ocrPixPendente = null;
   state.dashboardCarregado = false;
   state.pushSincronizado = false;
   state.pushBannerDispensado = false;
@@ -1181,6 +1326,7 @@ function fazerLogout() {
 
   document.getElementById('cardAdminRodada')?.classList.add('hidden');
   document.getElementById('appHeader')?.classList.add('hidden');
+  document.getElementById('topQuickNav')?.classList.add('hidden');
   document.getElementById('mainApp')?.classList.add('hidden');
   document.getElementById('inviteSection')?.classList.add('hidden');
   document.getElementById('pendingSection')?.classList.add('hidden');
@@ -1222,6 +1368,7 @@ function entrarNoApp() {
   document.getElementById('inviteSection').classList.add('hidden');
   document.getElementById('pendingSection').classList.add('hidden');
   document.getElementById('appHeader').classList.remove('hidden');
+  document.getElementById('topQuickNav')?.classList.remove('hidden');
   document.getElementById('mainApp').classList.remove('hidden');
 
   document.getElementById('userNameTop').textContent = state.user.nome;
@@ -1289,6 +1436,18 @@ async function carregarDashboard() {
     state.resultados = res.resultados || [];
     state.devedoresAtuais = res.devedoresAtuais || [];
     state.rankingHistorico = res.rankingHistorico || [];
+    state.creditos = Array.isArray(res.creditos) ? res.creditos : [];
+    if (res.meuCreditoDisponivel !== undefined && res.meuCreditoDisponivel !== null) {
+      state.meuCreditoDisponivel = Number(res.meuCreditoDisponivel) || 0;
+    } else {
+      const uidAtual = String(state.user && state.user.id_usuario || '').trim();
+      state.meuCreditoDisponivel = Number(
+        state.creditos
+          .filter(c => String(c.id_usuario || '').trim() === uidAtual)
+          .reduce((acc, c) => acc + (Number(c.valor_disponivel) || 0), 0)
+          .toFixed(2)
+      );
+    }
     state.configPix = res.configPix || state.configPix;
     if (Array.isArray(res.boloes) && res.boloes.length > 0) {
       state.boloes = res.boloes;
@@ -1306,6 +1465,7 @@ async function carregarDashboard() {
 
     if (typeof renderUltimoResultado === 'function') renderUltimoResultado();
     if (typeof renderMinhasPendencias === 'function') renderMinhasPendencias();
+    if (typeof renderMeusCreditos === 'function') renderMeusCreditos();
     if (typeof renderJogosPorConcurso === 'function') renderJogosPorConcurso();
     if (typeof renderRodadas === 'function') renderRodadas();
     if (typeof popularFiltroMesesResumo === 'function') popularFiltroMesesResumo();
