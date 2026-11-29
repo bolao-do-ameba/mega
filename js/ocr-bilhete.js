@@ -1,5 +1,5 @@
 // =========================================================================
-// OCR DE BILHETE CAIXA v5 — MÚLTIPLAS FOTOS POR RODADA, — DETECÇÃO DE LINHAS TRACEJADAS, REMOÇÃO DE
+// OCR DE BILHETE CAIXA v6 — MÚLTIPLAS FOTOS POR RODADA, — DETECÇÃO DE LINHAS TRACEJADAS, REMOÇÃO DE
 // RISCO DIAGONAL DOS ZEROS (Ø -> 0), FOTO, CÂMERA AO VIVO E PDF
 // =========================================================================
 function acionarCameraBilhete() {
@@ -938,28 +938,56 @@ async function rodarTesseractBilhete(canvas, opcoes = {}, onProgresso) {
 
 function atualizarPreviewIntervaloConcursos() {
   const el = document.getElementById('previewIntervaloConcursos');
-  if (!el) return;
+  const descEl = document.getElementById('rodadaDescricao');
   const ini = parseInt(String(document.getElementById('rodadaConcurso')?.value || '').trim(), 10);
   const fim = parseInt(String(document.getElementById('rodadaConcursoFim')?.value || '').trim(), 10);
 
   if (isNaN(ini) || ini <= 0) {
-    el.innerHTML = '';
+    if (descEl) descEl.value = '';
+    if (el) el.innerHTML = '';
+    if (typeof recalcularPreviewRodada === 'function') recalcularPreviewRodada();
     return;
   }
-  if (isNaN(fim) || fim === ini) {
-    el.innerHTML = `<span style="color:#60a5fa;">Válido para 1 concurso: <strong>${ini}</strong></span>`;
+
+  if (!isNaN(fim) && fim > 0 && fim < ini) {
+    if (descEl) descEl.value = '';
+    if (el) el.innerHTML = `<span style="color:#f87171;">⚠️ Concurso final (${fim}) menor que o inicial (${ini}).</span>`;
+    if (typeof recalcularPreviewRodada === 'function') recalcularPreviewRodada();
     return;
   }
-  if (fim < ini) {
-    el.innerHTML = `<span style="color:#f87171;">⚠️ Concurso final (${fim}) menor que o inicial (${ini}).</span>`;
-    return;
-  }
-  const qtd = (fim - ini) + 1;
+
+  const fimValido = (!isNaN(fim) && fim >= ini) ? fim : ini;
+  const qtd = (fimValido - ini) + 1;
+
   if (qtd > 50) {
-    el.innerHTML = `<span style="color:#f87171;">⚠️ Intervalo muito grande (${qtd} concursos).</span>`;
+    if (descEl) descEl.value = '';
+    if (el) el.innerHTML = `<span style="color:#f87171;">⚠️ Intervalo muito grande (${qtd} concursos).</span>`;
+    if (typeof recalcularPreviewRodada === 'function') recalcularPreviewRodada();
     return;
   }
-  el.innerHTML = `<span style="color:#34d399;">Teimosinha: <strong>${qtd} concursos</strong> (${ini} até ${fim})</span>`;
+
+  const descPadrao = typeof formatarDescricaoRodadaConcursos_ === 'function'
+    ? formatarDescricaoRodadaConcursos_(ini, fimValido)
+    : `${ini} a ${fimValido}`;
+  if (descEl) descEl.value = descPadrao;
+
+  const chaveAlvo = `${ini}_${fimValido}`;
+  const jaExisteRodada = (Array.isArray(state.rodadas) ? state.rodadas : []).some(r =>
+    typeof obterChaveAgrupamentoRodada_ === 'function' && obterChaveAgrupamentoRodada_(r) === chaveAlvo
+  );
+  const avisoMerge = jaExisteRodada
+    ? `<br/><span style="color:#34d399;">↳ Já existe uma rodada <strong>${descPadrao}</strong>: os novos jogos e o valor serão adicionados automaticamente a ela.</span>`
+    : '';
+
+  if (el) {
+    if (qtd === 1) {
+      el.innerHTML = `<span style="color:#60a5fa;">Concurso único: <strong>${descPadrao}</strong></span>${avisoMerge}`;
+    } else {
+      el.innerHTML = `<span style="color:#34d399;">Teimosinha: <strong>${qtd} concursos</strong> (${descPadrao})</span>${avisoMerge}`;
+    }
+  }
+
+  if (typeof recalcularPreviewRodada === 'function') recalcularPreviewRodada();
 }
 
 function renderizarResumoChipsOCR(dados) {
@@ -1208,8 +1236,11 @@ async function executarOcrBilheteDeFonte(fonte, loteInfo = null) {
     }
 
     const inpData = document.getElementById('rodadaDataBilhete');
-    if (resultado.dataBilhete && inpData && !inpData.value.trim()) {
-      inpData.value = resultado.dataBilhete;
+    if (resultado.dataBilhete && inpData && (!inpData.value.trim() || fotoNum === 1)) {
+      const dataIso = typeof dataBRParaISO_ === 'function'
+        ? dataBRParaISO_(resultado.dataBilhete)
+        : resultado.dataBilhete;
+      if (dataIso) inpData.value = dataIso;
     }
 
     // Soma o valor de múltiplos bilhetes lidos para a mesma rodada
@@ -1230,12 +1261,12 @@ async function executarOcrBilheteDeFonte(fonte, loteInfo = null) {
     }
 
     const descEl = document.getElementById('rodadaDescricao');
-    if (descEl && !descEl.value.trim() && resultado.concursoInicio) {
+    if (descEl && resultado.concursoInicio) {
       const iniTxt = document.getElementById('rodadaConcurso')?.value || resultado.concursoInicio;
       const fimTxt = document.getElementById('rodadaConcursoFim')?.value || resultado.concursoFim || iniTxt;
-      descEl.value = iniTxt !== fimTxt
-        ? `Rodada Conc. ${iniTxt} a ${fimTxt}`
-        : `Rodada Conc. ${iniTxt}`;
+      descEl.value = typeof formatarDescricaoRodadaConcursos_ === 'function'
+        ? formatarDescricaoRodadaConcursos_(iniTxt, fimTxt)
+        : `${iniTxt} a ${fimTxt}`;
     }
 
     if (resultado.jogos.length > 0) {
