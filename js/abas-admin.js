@@ -755,8 +755,12 @@ async function decidirSolicitacaoAdmin(idEncoded, decisao) {
     });
     if (!res.success) throw new Error(res.message || 'Erro ao processar.');
     showMsg('feedbackSolicitacoesAdmin', res.message || 'Atualizado.', 'ok');
-    await carregarSolicitacoesPendentes();
-    await carregarMembrosDoBolao(state.bolaoId, true);
+    if (decisao === 'APROVADO') {
+      await carregarDashboard();
+    } else {
+      await carregarSolicitacoesPendentes();
+      await carregarMembrosDoBolao(state.bolaoId, true);
+    }
   } catch (err) {
     showMsg('feedbackSolicitacoesAdmin', err.message || String(err), 'err');
   }
