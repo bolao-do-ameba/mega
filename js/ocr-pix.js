@@ -1,264 +1,651 @@
 // =========================================================================
-// LEITOR E VALIDADOR LOCAL DE COMPROVANTE PIX (PDF + OCR + DRIVE)
+// OCR DE COMPROVANTE PIX & CADASTRO MANUAL DE PAGAMENTO / CRÉDITO (v2)
 // =========================================================================
-function abrirLeitor(idParticipacao) {
-  const p = state.participacoes.find(x => x.id_participacao === idParticipacao);
-  if (!p) return;
-  const saldo = Number((Number(p.valor_devido) - Number(p.valor_pago || 0)).toFixed(2));
-  const rodada = state.rodadas.find(r => r.id_rodada === p.id_rodada);
 
-  state.pendenciaSelecionada = { ...p, saldo };
+function parseValorPixBR_(val) {
+  if (typeof parseNumeroBR === 'function') return parseNumeroBR(val);
+  if (typeof val === 'number') return isNaN(val) ? 0 : val;
+  const limpo = String(val || '').trim().replace(/R\$/gi, '').replace(/\s+/g, '');
+  if (!limpo) return 0;
+  if (limpo.includes(',')) {
+    const num = parseFloat(limpo.replace(/\./g, '').replace(',', '.'));
+    return isNaN(num) ? 0 : num;
+  }
+  const num = parseFloat(limpo);
+  return isNaN(num) ? 0 : num;
+}
+
+function obterMinhasPendenciasOrdenadas_(idPreferencial) {
+  if (!state.user) return [];
+  const meuUid = String(state.user.id_usuario || '').trim();
+
+  // state.participacoes vem do mais recente para o mais antigo; invertendo quita primeiro as mais antigas
+  const abertas = [...(state.participacoes || [])]
+    .reverse()
+    .filter(p => {
+      if (String(p.id_usuario || '').trim() !== meuUid) return false;
+      const dev = parseValorPixBR_(p.valor_devido);
+      const pag = parseValorPixBR_(p.valor_pago);
+      return Number((dev - pag).toFixed(2)) > 0;
+    })
+    .map(p => {
+      const dev = parseValorPixBR_(p.valor_devido);
+      const pag = parseValorPixBR_(p.valor_pago);
+      const saldo = Math.max(0, Number((dev - pag).toFixed(2)));
+      const rod = (state.rodadas || []).find(r => String(r.id_rodada) === String(p.id_rodada));
+      const titulo = rod
+        ? (typeof obterTituloPadraoRodada_ === 'function' ? obterTituloPadraoRodada_(rod) : rod.descricao)
+        : p.id_rodada;
+      return { ...p, saldo, titulo };
+    });
+
+  if (idPreferencial) {
+    const idx = abertas.findIndex(p => String(p.id_participacao) === String(idPreferencial));
+    if (idx > 0) {
+      const [pref] = abertas.splice(idx, 1);
+      abertas.unshift(pref);
+    }
+  }
+  return abertas;
+}
+
+function montarHtmlSimulacaoDistribuicao_(valorInformado) {
+  const val = Number(parseValorPixBR_(valorInformado).toFixed(2));
+  if (val <= 0) {
+    return '<span class="muted">Informe um valor maior que R$ 0,00 para simular o lançamento.</span>';
+  }
+
+  const prefId = state.pendenciaSelecionada ? state.pendenciaSelecionada.id_participacao : '';
+  const abertas = obterMinhasPendenciasOrdenadas_(prefId);
+
+  let restante = val;
+  let totalAbatido = 0;
+  const detalhes = [];
+
+  abertas.forEach(p => {
+    if (restante <= 0) return;
+    const aplicar = Math.min(restante, p.saldo);
+    if (aplicar > 0) {
+      totalAbatido = Number((totalAbatido + aplicar).toFixed(2));
+      restante = Math.max(0, Number((restante - aplicar).toFixed(2)));
+      const quitou = aplicar >= p.saldo;
+      detalhes.push(`${quitou ? 'Quita' : 'Abate'} ${formatBRL(aplicar)} na rodada <strong>${escapeHtml(p.titulo)}</strong>`);
+    }
+  });
+
+  if (totalAbatido > 0 && restante > 0) {
+    return `<div class="alert alert-ok" style="margin-top:0;">
+      💸 <strong>${formatBRL(totalAbatido)}</strong> abate pendências (${detalhes.join('; ')}) + <strong>${formatBRL(restante)}</strong> vira <strong>crédito disponível</strong> para as próximas rodadas.
+    </div>`;
+  }
+  if (totalAbatido > 0) {
+    return `<div class="alert alert-ok" style="margin-top:0;">
+      💸 ${detalhes.join(' • ')}.
+    </div>`;
+  }
+  return `<div class="alert alert-ok" style="margin-top:0;">
+    💰 <strong>${formatBRL(restante)}</strong> será adicionado como <strong>crédito disponível</strong> neste bolão e descontado automaticamente nas próximas rodadas.
+  </div>`;
+}
+
+function resetarCamposLeitor_() {
   state.arquivoAtual = null;
+  state.ocrPixPendente = null;
 
-  document.getElementById('leitorResumo').innerHTML =
-    `<strong>${rodada ? escapeHtml(rodada.descricao) : p.id_rodada}</strong> • ${formatBRL(saldo)} • ${escapeHtml(state.user.nome_comprovante || state.user.nome)}`;
-  document.getElementById('arquivoComprovante').value = '';
-  document.getElementById('leitorResultado').innerHTML = '';
-  document.getElementById('boxSugestaoPosUpload').classList.add('hidden');
-  document.getElementById('detalhesTextoBruto').classList.add('hidden');
-  document.getElementById('boxLeitor').classList.remove('hidden');
-  document.getElementById('boxLeitor').scrollIntoView({ behavior: 'smooth' });
+  const inpOcr = document.getElementById('arquivoComprovante');
+  if (inpOcr) inpOcr.value = '';
+  const inpManArq = document.getElementById('pagManualArquivo');
+  if (inpManArq) inpManArq.value = '';
+
+  const inpOcrVal = document.getElementById('ocrPagValor');
+  if (inpOcrVal) inpOcrVal.value = '';
+  const inpOcrTx = document.getElementById('ocrPagTxId');
+  if (inpOcrTx) inpOcrTx.value = '';
+
+  document.getElementById('leitorProgressoWrap')?.classList.add('hidden');
+  document.getElementById('leitorConfirmacaoWrap')?.classList.add('hidden');
+  document.getElementById('detalhesTextoBruto')?.classList.add('hidden');
+
+  const resEl = document.getElementById('leitorResultado');
+  if (resEl) resEl.innerHTML = '';
+  const sugEl = document.getElementById('boxSugestaoPosUpload');
+  if (sugEl) {
+    sugEl.innerHTML = '';
+    sugEl.classList.add('hidden');
+  }
+  const splitEl = document.getElementById('ocrPagSplitPreview');
+  if (splitEl) splitEl.innerHTML = '';
+}
+
+function abrirLeitor(idParticipacao) {
+  const p = (state.participacoes || []).find(item => String(item.id_participacao) === String(idParticipacao));
+  if (!p) {
+    abrirLeitorCredito();
+    return;
+  }
+
+  const rod = (state.rodadas || []).find(r => String(r.id_rodada) === String(p.id_rodada));
+  const saldo = Math.max(0, Number((parseValorPixBR_(p.valor_devido) - parseValorPixBR_(p.valor_pago)).toFixed(2)));
+  const titulo = rod
+    ? (typeof obterTituloPadraoRodada_ === 'function' ? obterTituloPadraoRodada_(rod) : rod.descricao)
+    : p.id_rodada;
+
+  state.pendenciaSelecionada = { ...p, saldo, titulo };
+  resetarCamposLeitor_();
+
+  const resumoEl = document.getElementById('leitorResumo');
+  if (resumoEl) {
+    resumoEl.innerHTML = `Pendência selecionada: <strong>Rodada ${escapeHtml(titulo)}</strong> • Saldo em aberto: <strong style="color:#f87171;">${formatBRL(saldo)}</strong>. Se enviar um valor maior, a diferença vira crédito automático.`;
+  }
+
+  const manVal = document.getElementById('pagManualValor');
+  if (manVal) manVal.value = saldo > 0 ? saldo.toFixed(2).replace('.', ',') : '';
+  const manData = document.getElementById('pagManualData');
+  if (manData) manData.value = typeof hojeISO_ === 'function' ? hojeISO_() : '';
+  const manObs = document.getElementById('pagManualObs');
+  if (manObs) manObs.value = '';
+
+  trocarModoLeitorPag('ocr');
+  atualizarPreviewPagManual();
+
+  const box = document.getElementById('boxLeitor');
+  if (box) {
+    box.classList.remove('hidden');
+    setTimeout(() => box.scrollIntoView({ behavior: 'smooth', block: 'start' }), 40);
+  }
+}
+
+function abrirLeitorCredito() {
+  state.pendenciaSelecionada = null;
+  resetarCamposLeitor_();
+
+  const abertas = obterMinhasPendenciasOrdenadas_('');
+  const totalDivida = Number(abertas.reduce((acc, p) => acc + p.saldo, 0).toFixed(2));
+  const credDisp = Number(state.meuCreditoDisponivel || 0);
+
+  const resumoEl = document.getElementById('leitorResumo');
+  if (resumoEl) {
+    if (totalDivida > 0) {
+      resumoEl.innerHTML = `Total em aberto neste bolão: <strong style="color:#f87171;">${formatBRL(totalDivida)}</strong>${credDisp > 0 ? ` • Crédito atual: <strong style="color:#34d399;">${formatBRL(credDisp)}</strong>` : ''}. O valor enviado quita suas pendências primeiro e qualquer excedente fica como <strong>crédito disponível</strong>.`;
+    } else {
+      resumoEl.innerHTML = `Você não tem pendências em aberto${credDisp > 0 ? ` (crédito atual: <strong style="color:#34d399;">${formatBRL(credDisp)}</strong>)` : ''}. Cadastre um comprovante ou valor manual para adicionar <strong>crédito antecipado</strong> neste bolão.`;
+    }
+  }
+
+  const manVal = document.getElementById('pagManualValor');
+  if (manVal) manVal.value = '';
+  const manData = document.getElementById('pagManualData');
+  if (manData) manData.value = typeof hojeISO_ === 'function' ? hojeISO_() : '';
+  const manObs = document.getElementById('pagManualObs');
+  if (manObs) manObs.value = '';
+
+  trocarModoLeitorPag('ocr');
+  atualizarPreviewPagManual();
+
+  const box = document.getElementById('boxLeitor');
+  if (box) {
+    box.classList.remove('hidden');
+    setTimeout(() => box.scrollIntoView({ behavior: 'smooth', block: 'start' }), 40);
+  }
 }
 
 function fecharLeitor() {
-  document.getElementById('boxLeitor').classList.add('hidden');
+  document.getElementById('boxLeitor')?.classList.add('hidden');
   state.pendenciaSelecionada = null;
   state.arquivoAtual = null;
+  state.ocrPixPendente = null;
+}
+
+function trocarModoLeitorPag(modo) {
+  const ehManual = modo === 'manual';
+  state.modoLeitorPag = ehManual ? 'manual' : 'ocr';
+
+  document.getElementById('btnModoPagOcr')?.classList.toggle('active', !ehManual);
+  document.getElementById('btnModoPagManual')?.classList.toggle('active', ehManual);
+  document.getElementById('blocoPagOcr')?.classList.toggle('hidden', ehManual);
+  document.getElementById('blocoPagManual')?.classList.toggle('hidden', !ehManual);
+
+  const resEl = document.getElementById('leitorResultado');
+  if (resEl) resEl.innerHTML = '';
+
+  if (ehManual) atualizarPreviewPagManual();
+  else atualizarPreviewSplitOcr();
+}
+
+// =========================================================================
+// EXTRAÇÃO LOCAL DE TEXTO DO COMPROVANTE (PDF.js / TESSERACT.js)
+// =========================================================================
+async function extrairTextoPDFComprovante_(file, onProg) {
+  if (!window.pdfjsLib) throw new Error('PDF.js não carregado.');
+  const buf = await file.arrayBuffer();
+  const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+
+  let texto = '';
+  for (let i = 1; i <= pdf.numPages; i++) {
+    if (typeof onProg === 'function') onProg(0.2 + (i / pdf.numPages) * 0.6);
+    const page = await pdf.getPage(i);
+    const content = await page.getTextContent();
+    let lastY = null;
+    let linha = [];
+    content.items.forEach(item => {
+      const y = item.transform ? Math.round(item.transform[5]) : null;
+      if (lastY !== null && y !== null && Math.abs(y - lastY) > 4) {
+        texto += linha.join(' ') + '\n';
+        linha = [];
+      }
+      linha.push(item.str);
+      lastY = y;
+    });
+    if (linha.length) texto += linha.join(' ') + '\n';
+  }
+
+  if (texto.replace(/\s+/g, '').length >= 25) {
+    return texto;
+  }
+
+  // Fallback: PDF escaneado como imagem -> renderiza página 1 e roda OCR
+  const page1 = await pdf.getPage(1);
+  const vp = page1.getViewport({ scale: 2.2 });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(vp.width);
+  canvas.height = Math.round(vp.height);
+  await page1.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+  return await rodarOcrImagemPix_(canvas, onProg);
+}
+
+function prepararCanvasComprovantePix_(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxW = 1600;
+        const escala = img.width > maxW ? maxW / img.width : 1;
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * escala);
+        canvas.height = Math.round(img.height * escala);
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas);
+      };
+      img.onerror = () => reject(new Error('Não foi possível abrir a imagem do comprovante.'));
+      img.src = reader.result;
+    };
+    reader.onerror = () => reject(new Error('Falha ao ler arquivo do comprovante.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function rodarOcrImagemPix_(canvasOuFile, onProg) {
+  if (!window.Tesseract) throw new Error('Tesseract OCR não carregado.');
+  const res = await Tesseract.recognize(canvasOuFile, 'por', {
+    logger: m => {
+      if (m.status === 'recognizing text' && typeof onProg === 'function') {
+        onProg(0.15 + (m.progress || 0) * 0.8);
+      }
+    }
+  });
+  return (res && res.data && res.data.text) ? res.data.text : '';
+}
+
+function analisarTextoComprovantePix_(textoBruto) {
+  const texto = String(textoBruto || '');
+  const norm = normalizarTexto(texto);
+  const linhas = texto.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+
+  // 1. Bloqueio de agendamento
+  const ehAgendamento = /\b(AGENDAMENTO|PIX AGENDADO|PAGAMENTO AGENDADO|TRANSFERENCIA AGENDADA|COMPROVANTE DE AGENDAMENTO|STATUS AGENDADO|SITUACAO AGENDAD)\b/.test(norm) &&
+    !/\b(EFETIVADO|CONCLUIDO|REALIZADO COM SUCESSO|PAGO COM SUCESSO)\b/.test(norm);
+
+  // 2. Extração de valores monetários
+  const valores = [];
+  const regexRS = /R\s*\$\s*(\d{1,3}(?:\.\d{3})*|\d+)\s*[,.]\s*(\d{2})\b/gi;
+  let m;
+  while ((m = regexRS.exec(texto)) !== null) {
+    const val = parseFloat(`${m[1].replace(/\./g, '')}.${m[2]}`);
+    if (!isNaN(val) && val > 0 && val < 1000000) valores.push(Number(val.toFixed(2)));
+  }
+
+  // Fallback em linhas com a palavra VALOR
+  if (valores.length === 0) {
+    linhas.forEach(l => {
+      if (!/VALOR|TOTAL|PAGO|TRANSFER/i.test(l)) return;
+      const mVal = l.match(/\b(\d{1,3}(?:\.\d{3})*|\d+)\s*[,.]\s*(\d{2})\b/);
+      if (mVal) {
+        const val = parseFloat(`${mVal[1].replace(/\./g, '')}.${mVal[2]}`);
+        if (!isNaN(val) && val > 0 && val < 1000000) valores.push(Number(val.toFixed(2)));
+      }
+    });
+  }
+
+  let valorPrincipal = valores.length > 0 ? valores[0] : null;
+  if (state.pendenciaSelecionada && valores.length > 1) {
+    const saldoAlvo = Number(state.pendenciaSelecionada.saldo || 0);
+    const exato = valores.find(v => Math.abs(v - saldoAlvo) < 0.02);
+    if (exato !== undefined) valorPrincipal = exato;
+  }
+
+  // 3. Extração do ID de transação / EndToEndId (E...)
+  let txId = '';
+  const mE2E = texto.toUpperCase().replace(/\s+/g, '').match(/E\d{8}[A-Z0-9]{15,32}/);
+  if (mE2E) {
+    txId = mE2E[0].slice(0, 36);
+  } else {
+    for (let i = 0; i < linhas.length; i++) {
+      if (/(ID\s*(?:DA\s*)?TRANSA|IDENTIFICA|AUTENTICA|CONTROLE|PROTOCOLO|CODIGO\s*DA\s*OP)/i.test(linhas[i])) {
+        const combinado = `${linhas[i]} ${linhas[i + 1] || ''}`;
+        const mCod = combinado.match(/\b([A-Za-z0-9]{12,40})\b/);
+        if (mCod && /\d/.test(mCod[1])) {
+          txId = mCod[1].toUpperCase();
+          break;
+        }
+      }
+    }
+  }
+
+  // 4. Validação do recebedor / chave Pix
+  const nomeRec = String((state.configPix && state.configPix.NOME_RECEBEDOR) || '').trim();
+  const chavePix = String((state.configPix && state.configPix.CHAVE_PIX) || '').trim();
+
+  let recebedorConfirmado = false;
+  if (chavePix) {
+    const chaveLimpa = normalizarTexto(chavePix).replace(/\s+/g, '');
+    const chaveDigits = chavePix.replace(/\D/g, '');
+    const textoCompact = norm.replace(/\s+/g, '');
+    const textoDigits = texto.replace(/\D/g, '');
+    if ((chaveLimpa.length >= 6 && textoCompact.includes(chaveLimpa)) ||
+        (chaveDigits.length >= 8 && textoDigits.includes(chaveDigits))) {
+      recebedorConfirmado = true;
+    }
+  }
+
+  if (!recebedorConfirmado && nomeRec) {
+    const tokensRec = normalizarTexto(nomeRec).split(' ').filter(t => t.length >= 3);
+    if (tokensRec.length > 0) {
+      const encontrados = tokensRec.filter(t => norm.includes(t)).length;
+      if (encontrados >= Math.min(2, tokensRec.length) || (encontrados / tokensRec.length) >= 0.5) {
+        recebedorConfirmado = true;
+      }
+    }
+  }
+
+  // 5. Verifica se o nome no comprovante do pagador aparece no texto (para sugerir ajuste opcional)
+  let sugestaoPagador = '';
+  const nomeCompAtual = String((state.user && (state.user.nome_comprovante || state.user.nome)) || '').trim();
+  if (nomeCompAtual) {
+    const tokensUser = normalizarTexto(nomeCompAtual).split(' ').filter(t => t.length >= 3);
+    const achouUser = tokensUser.filter(t => norm.includes(t)).length;
+    if (tokensUser.length > 0 && achouUser === 0) {
+      for (let i = 0; i < linhas.length; i++) {
+        if (/(PAGADOR|ORIGEM|DE\s*:|ENVIADO\s*POR)/i.test(linhas[i])) {
+          const cand = (linhas[i].split(':')[1] || linhas[i + 1] || '').trim();
+          if (cand.length >= 5 && !/\d{4,}/.test(cand)) {
+            sugestaoPagador = cand.toUpperCase();
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    ehAgendamento,
+    valor: valorPrincipal,
+    valoresEncontrados: valores,
+    txId,
+    recebedorConfirmado,
+    sugestaoPagador
+  };
 }
 
 async function processarComprovante(event) {
-  const file = event.target.files[0];
-  if (!file || !state.pendenciaSelecionada) return;
+  const file = event && event.target && event.target.files ? event.target.files[0] : null;
+  if (!file) return;
 
   if (file.size > 10 * 1024 * 1024) {
-    showMsg('leitorResultado', 'O arquivo ultrapassa 10 MB. Envie um PDF ou print menor.', 'err');
+    showMsg('leitorResultado', 'Arquivo maior que 10 MB. Envie uma imagem ou PDF menor.', 'err');
     return;
   }
 
   state.arquivoAtual = file;
+  state.ocrPixPendente = null;
 
   const progWrap = document.getElementById('leitorProgressoWrap');
   const progBar = document.getElementById('leitorProgressoBar');
   const progTxt = document.getElementById('leitorStatusTexto');
-  const resultEl = document.getElementById('leitorResultado');
+  const confWrap = document.getElementById('leitorConfirmacaoWrap');
+  const resEl = document.getElementById('leitorResultado');
   const sugBox = document.getElementById('boxSugestaoPosUpload');
 
-  progWrap.classList.remove('hidden');
-  progBar.style.width = '15%';
-  resultEl.innerHTML = '';
-  sugBox.classList.add('hidden');
+  if (resEl) resEl.innerHTML = '';
+  if (confWrap) confWrap.classList.add('hidden');
+  if (sugBox) { sugBox.innerHTML = ''; sugBox.classList.add('hidden'); }
+  if (progWrap) progWrap.classList.remove('hidden');
+  if (progBar) progBar.style.width = '10%';
+  if (progTxt) progTxt.textContent = 'Lendo comprovante localmente...';
 
   try {
-    let textoExtraido = '';
-    let metodo = 'OCR';
+    const ehPdf = file.type === 'application/pdf' || String(file.name || '').toLowerCase().endsWith('.pdf');
+    let texto = '';
 
-    if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
-      metodo = 'PDF';
-      progTxt.textContent = 'Lendo PDF...';
-      progBar.style.width = '50%';
-      textoExtraido = await extrairTextoPDF(file);
-      progBar.style.width = '90%';
+    const onProg = p => {
+      const pct = Math.min(95, Math.max(12, Math.round(p * 100)));
+      if (progBar) progBar.style.width = pct + '%';
+      if (progTxt) progTxt.textContent = `Extraindo dados do comprovante (${pct}%)...`;
+    };
+
+    if (ehPdf) {
+      texto = await extrairTextoPDFComprovante_(file, onProg);
     } else {
-      metodo = 'OCR';
-      progTxt.textContent = 'Lendo imagem (OCR)...';
-      const resOcr = await Tesseract.recognize(file, 'por', {
-        logger: m => {
-          if (m.status === 'recognizing text') {
-            const pct = Math.round((m.progress || 0) * 100);
-            progBar.style.width = Math.max(15, pct) + '%';
-            progTxt.textContent = `OCR: ${pct}%`;
-          }
-        }
-      });
-      textoExtraido = resOcr.data.text || '';
+      const canvas = await prepararCanvasComprovantePix_(file);
+      texto = await rodarOcrImagemPix_(canvas, onProg);
     }
 
-    progBar.style.width = '100%';
-    progTxt.textContent = 'Validando...';
+    const pre = document.getElementById('textoBrutoExtraido');
+    if (pre) pre.textContent = texto || '(nenhum texto encontrado)';
+    document.getElementById('detalhesTextoBruto')?.classList.remove('hidden');
 
-    document.getElementById('textoBrutoExtraido').textContent = textoExtraido;
-    document.getElementById('detalhesTextoBruto').classList.remove('hidden');
+    const analise = analisarTextoComprovantePix_(texto);
 
-    await analisarEValidarComprovante(textoExtraido, metodo);
+    if (analise.ehAgendamento) {
+      showMsg('leitorResultado', '⛔ Comprovante de <strong>agendamento</strong> detectado. Aguarde a efetivação do Pix para registrar.', 'err');
+      return;
+    }
+
+    state.ocrPixPendente = {
+      file,
+      analise,
+      texto
+    };
+
+    const inpVal = document.getElementById('ocrPagValor');
+    const inpTx = document.getElementById('ocrPagTxId');
+    const infoEl = document.getElementById('ocrPagInfo');
+
+    if (inpVal) {
+      inpVal.value = analise.valor !== null
+        ? analise.valor.toFixed(2).replace('.', ',')
+        : (state.pendenciaSelecionada ? Number(state.pendenciaSelecionada.saldo || 0).toFixed(2).replace('.', ',') : '');
+    }
+    if (inpTx) inpTx.value = analise.txId || '';
+
+    if (infoEl) {
+      if (analise.valor !== null && analise.recebedorConfirmado) {
+        infoEl.className = 'alert alert-ok';
+        infoEl.innerHTML = `✅ Comprovante lido! Valor <strong>${formatBRL(analise.valor)}</strong> e recebedor confirmados.${analise.txId ? ` ID: <code>${escapeHtml(analise.txId)}</code>` : ''}`;
+      } else if (analise.valor !== null) {
+        infoEl.className = 'alert alert-warn';
+        infoEl.innerHTML = `⚠️ Valor lido: <strong>${formatBRL(analise.valor)}</strong>, mas o nome/chave do recebedor não foi confirmado automaticamente pelo OCR. Confira os dados abaixo antes de confirmar.`;
+      } else {
+        infoEl.className = 'alert alert-warn';
+        infoEl.innerHTML = `⚠️ Não foi possível identificar o valor automaticamente neste comprovante. Informe o valor abaixo (ou use a aba <strong>Cadastro Manual</strong>) e confirme.`;
+      }
+    }
+
+    if (analise.sugestaoPagador && sugBox) {
+      const sugEsc = escapeHtml(analise.sugestaoPagador);
+      sugBox.innerHTML = `✨ Nome detectado no comprovante: <strong>${sugEsc}</strong>.
+        <button type="button" class="btn-secondary btn-sm" style="margin-left:8px;" onclick="atualizarNomeComprovantePosUpload('${sugEsc}')">Atualizar meu nome no comprovante</button>`;
+      sugBox.classList.remove('hidden');
+    }
+
+    if (confWrap) confWrap.classList.remove('hidden');
+    atualizarPreviewSplitOcr();
   } catch (err) {
-    showMsg('leitorResultado', 'Erro ao ler o arquivo: ' + err.message, 'err');
+    showMsg('leitorResultado', 'Erro ao ler comprovante: ' + escapeHtml(err.message || err), 'err');
   } finally {
-    setTimeout(() => progWrap.classList.add('hidden'), 600);
+    if (progBar) progBar.style.width = '100%';
+    setTimeout(() => progWrap?.classList.add('hidden'), 450);
   }
 }
 
-async function extrairTextoPDF(file) {
-  const arrayBuffer = await file.arrayBuffer();
-  const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-  let textoCompleto = '';
-  for (let i = 1; i <= pdf.numPages; i++) {
-    const page = await pdf.getPage(i);
-    const content = await page.getTextContent();
-    const linhas = content.items.map(item => item.str).join(' ');
-    textoCompleto += linhas + '\n';
-  }
-  return textoCompleto;
+function atualizarPreviewSplitOcr() {
+  const el = document.getElementById('ocrPagSplitPreview');
+  if (!el) return;
+  const val = document.getElementById('ocrPagValor')?.value || '';
+  el.innerHTML = montarHtmlSimulacaoDistribuicao_(val);
 }
 
-function extrairCandidatoNomePagador(textoBruto, nomeAtual) {
-  const linhas = textoBruto
-    .split(/\r?\n/)
-    .map(l => l.trim())
-    .filter(l => l.length >= 4 && l.length <= 70);
+async function confirmarPagamentoOcr() {
+  const valor = parseValorPixBR_(document.getElementById('ocrPagValor')?.value);
+  const txId = String(document.getElementById('ocrPagTxId')?.value || '').trim().toUpperCase();
 
-  const nomeRecebedorNorm = normalizarTexto(state.configPix.NOME_RECEBEDOR);
-  let melhorCandidato = null;
-  let melhorScore = 0;
-
-  const rotulosPagador = /(DE|PAGADOR|ORIGEM|ENVIADO POR|NOME DO PAGADOR|CONTA DE ORIGEM)\s*:?\s*([A-Za-zÀ-ÿ\s]{4,60})/gi;
-  const candidatosExtras = [];
-  let match;
-  while ((match = rotulosPagador.exec(textoBruto)) !== null) {
-    if (match[2]) candidatosExtras.push(match[2].trim());
-  }
-
-  const todosCandidatos = [...new Set([...candidatosExtras, ...linhas])];
-
-  for (const linha of todosCandidatos) {
-    const norm = normalizarTexto(linha);
-    if (/\d{3,}/.test(norm)) continue;
-    if (norm.split(' ').length < 2) continue;
-    if (nomeRecebedorNorm && calcularSimilaridade(norm, nomeRecebedorNorm) >= 0.75) continue;
-
-    const scoreComAtual = Math.max(
-      calcularSimilaridade(norm, nomeAtual),
-      calcularSimilaridade(norm, state.user.nome)
-    );
-
-    if (scoreComAtual > melhorScore) {
-      melhorScore = scoreComAtual;
-      melhorCandidato = norm;
-    }
-  }
-
-  return { candidato: melhorCandidato, score: melhorScore };
-}
-
-async function analisarEValidarComprovante(textoBruto, metodo) {
-  const pend = state.pendenciaSelecionada;
-  const textoNorm = normalizarTexto(textoBruto);
-  const valorEsperado = Number(pend.saldo);
-
-  const ehAgendamento =
-    /\bAGENDAD[OA]\b|\bAGENDAMENTO\b/.test(textoNorm) &&
-    !/\bEFETIVAD[OA]\b|\bCONCLUID[OA]\b|\bREALIZAD[OA]\b/.test(textoNorm);
-
-  const regexValor = /(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2})/g;
-  const valoresEncontrados = [];
-  let mVal;
-  while ((mVal = regexValor.exec(textoBruto)) !== null) {
-    const num = parseFloat(mVal[1].replace(/\./g, '').replace(',', '.'));
-    if (!isNaN(num)) valoresEncontrados.push(num);
-  }
-  const valorBateu = valoresEncontrados.some(v => Math.abs(v - valorEsperado) < 0.01);
-
-  const recebedorTokens = normalizarTexto(state.configPix.NOME_RECEBEDOR)
-    .split(' ')
-    .filter(t => t.length > 2);
-  const tokensEncontrados = recebedorTokens.filter(t => textoNorm.includes(t));
-  const chaveNorm = normalizarTexto(state.configPix.CHAVE_PIX);
-  const recebedorBateu =
-    (recebedorTokens.length > 0 && tokensEncontrados.length >= Math.min(2, recebedorTokens.length)) ||
-    (chaveNorm.length >= 6 && textoNorm.includes(chaveNorm));
-
-  const textoSemQuebras = textoBruto.replace(/[\r\n]+/g, ' ');
-  let idTransacao = '';
-  const matchE2E = textoSemQuebras.match(/\bE[0-9A-Za-z]{20,35}\b/);
-  if (matchE2E) {
-    idTransacao = matchE2E[0].toUpperCase();
-  } else {
-    const matchAlt = textoSemQuebras.match(
-      /(?:ID DA TRANSACAO|ID TRANSACAO|AUTENTICACAO|PROTOCOLO|CODIGO DA TRANSACAO)\s*[:#-]?\s*([A-Za-z0-9-]{10,40})/i
-    );
-    if (matchAlt) idTransacao = matchAlt[1].toUpperCase();
-  }
-
-  const nomeCompAtual = state.user.nome_comprovante || state.user.nome;
-  const { candidato, score } = extrairCandidatoNomePagador(textoBruto, nomeCompAtual);
-
-  if (candidato && score >= 0.45 && normalizarTexto(nomeCompAtual) !== candidato) {
-    const boxSug = document.getElementById('boxSugestaoPosUpload');
-    boxSug.classList.remove('hidden');
-    boxSug.innerHTML = `
-      <strong>💡 Nome detectado:</strong> <strong>"${escapeHtml(candidato)}"</strong> (${Math.round(score * 100)}%)
-      <div class="toolbar-inline" style="margin-top:8px;">
-        <input id="inputSugestaoPosUpload" type="text" value="${escapeHtml(candidato)}" style="flex:1; min-width:180px;" />
-        <button class="btn-primary btn-sm" onclick="aceitarSugestaoPosUpload()">Atualizar</button>
-      </div>
-    `;
-  }
-
-  const erros = [];
-  if (ehAgendamento) erros.push('Documento indica agendamento.');
-  if (!valorBateu) {
-    erros.push(
-      `Valor esperado (${formatBRL(valorEsperado)}) não encontrado. Lidos: ${
-        valoresEncontrados.length ? valoresEncontrados.map(formatBRL).join(', ') : 'nenhum'
-      }.`
-    );
-  }
-  if (!recebedorBateu) {
-    erros.push(`Recebedor (${escapeHtml(state.configPix.NOME_RECEBEDOR)}) ou Chave Pix não identificado.`);
-  }
-  if (!idTransacao) erros.push('ID da transação (E2E/Autenticação) não identificado.');
-
-  if (erros.length > 0) {
-    showMsg(
-      'leitorResultado',
-      `<strong>Não aprovado:</strong><ul style="margin-left:18px; margin-top:6px;">${erros.map(e => `<li>${e}</li>`).join('')}</ul>`,
-      'err'
-    );
+  if (valor <= 0) {
+    showMsg('leitorResultado', 'Informe um valor maior que R$ 0,00.', 'err');
     return;
   }
 
-  showMsg('leitorResultado', `Validado (${formatBRL(valorEsperado)}) • Salvando no Drive...`, 'ok');
+  const btn = document.getElementById('btnConfirmarOcrPag');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Salvando...';
+  }
+  const resEl = document.getElementById('leitorResultado');
+  if (resEl) resEl.innerHTML = '';
 
   try {
-    let arquivoBase64 = '';
-    let arquivoNome = '';
-    let arquivoMime = '';
+    let arquivo_base64 = '';
+    let arquivo_nome = '';
+    let arquivo_mime = '';
 
     if (state.arquivoAtual) {
-      arquivoBase64 = await arquivoParaBase64(state.arquivoAtual);
-      arquivoNome = state.arquivoAtual.name || 'comprovante';
-      arquivoMime = state.arquivoAtual.type || 'application/octet-stream';
+      arquivo_base64 = await arquivoParaBase64(state.arquivoAtual);
+      arquivo_nome = state.arquivoAtual.name || 'comprovante.jpg';
+      arquivo_mime = state.arquivoAtual.type || 'application/octet-stream';
     }
 
     const res = await apiPost({
-      action: 'registrarPagamento',
-      id_participacao: pend.id_participacao,
-      id_usuario: state.user.id_usuario,
-      id_transacao: idTransacao,
-      valor_pago: valorEsperado,
-      metodo,
-      arquivo_base64: arquivoBase64,
-      arquivo_nome: arquivoNome,
-      arquivo_mime: arquivoMime
+      action: 'registrarPagamentoOuCredito',
+      bolao_id: state.bolaoId,
+      id_participacao: state.pendenciaSelecionada ? state.pendenciaSelecionada.id_participacao : '',
+      valor_pago: valor,
+      metodo: 'OCR',
+      id_transacao: txId,
+      arquivo_base64,
+      arquivo_nome,
+      arquivo_mime
     });
 
-    if (res.success) {
-      const linkHtml = res.link_comprovante
-        ? ` • <a href="${res.link_comprovante}" target="_blank" rel="noopener noreferrer" title="Ver comprovante" class="doc-link" style="vertical-align:middle;">📄</a>`
-        : '';
-      showMsg('leitorResultado', `✅ ${res.message} (ID: ${idTransacao})${linkHtml}`, 'ok');
-      await carregarDashboard();
-    } else {
-      showMsg('leitorResultado', `❌ ${res.message}`, 'err');
+    if (!res.success) {
+      showMsg('leitorResultado', escapeHtml(res.message || 'Não foi possível registrar o pagamento.'), 'err');
+      return;
     }
+
+    fecharLeitor();
+    await carregarDashboard();
+    alert(res.message || 'Lançamento registrado com sucesso!');
   } catch (err) {
-    showMsg('leitorResultado', 'Erro ao registrar baixa: ' + err.message, 'err');
+    showMsg('leitorResultado', 'Erro ao enviar: ' + escapeHtml(err.message || err), 'err');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Confirmar Lançamento';
+    }
   }
 }
 
-async function aceitarSugestaoPosUpload() {
-  const novoNome = document.getElementById('inputSugestaoPosUpload').value.trim();
-  if (!novoNome) return;
+// =========================================================================
+// MODO 2: CADASTRO MANUAL DE PAGAMENTO OU CRÉDITO PELO USUÁRIO
+// =========================================================================
+function atualizarPreviewPagManual() {
+  const el = document.getElementById('pagManualPreview');
+  if (!el) return;
+  const val = document.getElementById('pagManualValor')?.value || '';
+  el.innerHTML = montarHtmlSimulacaoDistribuicao_(val);
+}
 
+async function salvarPagamentoManualUsuario() {
+  const valor = parseValorPixBR_(document.getElementById('pagManualValor')?.value);
+  const dataIso = String(document.getElementById('pagManualData')?.value || '').trim();
+  const dataBR = typeof dataISOParaBR_ === 'function' ? dataISOParaBR_(dataIso) : dataIso;
+  const observacao = String(document.getElementById('pagManualObs')?.value || '').trim();
+  const fileInput = document.getElementById('pagManualArquivo');
+  const file = fileInput && fileInput.files ? fileInput.files[0] : null;
+
+  if (valor <= 0) {
+    showMsg('leitorResultado', 'Informe um valor maior que R$ 0,00.', 'err');
+    return;
+  }
+
+  if (file && file.size > 10 * 1024 * 1024) {
+    showMsg('leitorResultado', 'Arquivo maior que 10 MB. Selecione um arquivo menor.', 'err');
+    return;
+  }
+
+  const btn = document.getElementById('btnSalvarPagManual');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Salvando...';
+  }
+  const resEl = document.getElementById('leitorResultado');
+  if (resEl) resEl.innerHTML = '';
+
+  try {
+    let arquivo_base64 = '';
+    let arquivo_nome = '';
+    let arquivo_mime = '';
+
+    if (file) {
+      arquivo_base64 = await arquivoParaBase64(file);
+      arquivo_nome = file.name || 'comprovante.jpg';
+      arquivo_mime = file.type || 'application/octet-stream';
+    }
+
+    const res = await apiPost({
+      action: 'registrarPagamentoOuCredito',
+      bolao_id: state.bolaoId,
+      id_participacao: state.pendenciaSelecionada ? state.pendenciaSelecionada.id_participacao : '',
+      valor_pago: valor,
+      metodo: 'MANUAL_USUARIO',
+      data_pagamento: dataBR,
+      observacao,
+      arquivo_base64,
+      arquivo_nome,
+      arquivo_mime
+    });
+
+    if (!res.success) {
+      showMsg('leitorResultado', escapeHtml(res.message || 'Erro ao salvar lançamento.'), 'err');
+      return;
+    }
+
+    fecharLeitor();
+    await carregarDashboard();
+    alert(res.message || 'Pagamento / crédito registrado com sucesso!');
+  } catch (err) {
+    showMsg('leitorResultado', 'Erro ao salvar: ' + escapeHtml(err.message || err), 'err');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Salvar Pagamento / Crédito';
+    }
+  }
+}
+
+async function atualizarNomeComprovantePosUpload(novoNome) {
+  if (!state.user || !novoNome) return;
   try {
     const res = await apiPost({
       action: 'atualizarNomeComprovante',
@@ -270,13 +657,12 @@ async function aceitarSugestaoPosUpload() {
       state.user.nome_comprovante = novoNome;
       localStorage.setItem('bolao_ameba_user', JSON.stringify(state.user));
       const box = document.getElementById('boxSugestaoPosUpload');
-      box.innerHTML = `✅ ${res.message}`;
-      box.className = 'alert alert-ok';
-      await carregarDashboard();
-    } else {
-      alert(res.message);
+      if (box) {
+        box.className = 'alert alert-ok';
+        box.innerHTML = `✅ ${escapeHtml(res.message || 'Nome atualizado!')}`;
+      }
     }
   } catch (err) {
-    alert('Erro ao atualizar nome: ' + err.message);
+    alert('Erro ao atualizar nome: ' + (err.message || err));
   }
 }
