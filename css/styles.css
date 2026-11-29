@@ -1658,3 +1658,28 @@ details.bolao-config-accordion .concurso-chevron {
 }
 .bolao-stat-value.is-debt { color: #f87171; }
 .bolao-stat-value.is-ok { color: #34d399; }
+
+/* =========================================================================
+   COLUNA DE DEPÓSITO & CRÉDITOS NA PÁGINA RESUMO (v8)
+   ========================================================================= */
+.pivot-cell-cred {
+  color: #38bdf8;
+}
+.pivot-table th.col-deposito,
+.pivot-table td.col-deposito {
+  min-width: 104px;
+  border-left: 1px solid rgba(56, 189, 248, 0.25);
+  background: rgba(16, 185, 129, 0.04);
+}
+.pivot-table thead th.col-deposito {
+  color: #38bdf8;
+  background: #132136;
+}
+.pivot-table tfoot td.col-deposito {
+  background: #132338;
+  color: #34d399;
+}
+.pivot-deposito-val {
+  color: #34d399;
+  font-weight: 700;
+}
