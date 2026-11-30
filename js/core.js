@@ -723,6 +723,75 @@ function obterBolaoAtivoLocal() {
   return (state.boloes || []).find(b => String(b.bolao_id || '') === String(state.bolaoId || '')) || null;
 }
 
+function obterValorCotaFixaBolao_(bolaoObj) {
+  const b = bolaoObj || obterBolaoAtivoLocal();
+  if (!b) return 0;
+  const raw = b.valor_cota_fixa;
+  if (typeof raw === 'number') return isNaN(raw) ? 0 : Number(raw.toFixed(2));
+  const s = String(raw || '').trim().replace(/R\$/gi, '').replace(/\s+/g, '');
+  if (!s) return 0;
+  const num = s.includes(',')
+    ? parseFloat(s.replace(/\./g, '').replace(',', '.'))
+    : parseFloat(s);
+  return isNaN(num) || num <= 0 ? 0 : Number(num.toFixed(2));
+}
+
+function bolaoEhComemorativoFixo_(bolaoObj) {
+  const b = bolaoObj || obterBolaoAtivoLocal();
+  if (!b) return false;
+  return String(b.tipo || '').trim().toUpperCase() === 'COMEMORATIVO' && obterValorCotaFixaBolao_(b) > 0;
+}
+
+function obterMinhaSituacaoComemorativo_() {
+  const bolao = obterBolaoAtivoLocal();
+  if (!bolaoEhComemorativoFixo_(bolao) || !state.user) return null;
+
+  const valorCota = obterValorCotaFixaBolao_(bolao);
+  const meuUid = String(state.user.id_usuario || '').trim();
+  const idRodadaFixa = 'COTA_FIXA_' + String(bolao.bolao_id || '').trim();
+
+  const euLista = (state.usuarios || []).find(u => String(u.id_usuario || '').trim() === meuUid);
+  const partFixa = (state.participacoes || []).find(p =>
+    String(p.id_usuario || '').trim() === meuUid &&
+    (String(p.id_rodada || '').trim() === idRodadaFixa || String(p.id_participacao || '').startsWith('CF_'))
+  );
+
+  let minhaCota = 1;
+  if (euLista && euLista.cota_padrao !== undefined && euLista.cota_padrao !== null && String(euLista.cota_padrao).trim() !== '') {
+    minhaCota = Number(euLista.cota_padrao);
+  } else if (partFixa && partFixa.fracao_cota !== undefined && partFixa.fracao_cota !== null) {
+    minhaCota = Number(partFixa.fracao_cota);
+  } else if (bolao.minha_cota !== undefined && bolao.minha_cota !== null && String(bolao.minha_cota).trim() !== '') {
+    minhaCota = Number(bolao.minha_cota);
+  }
+  if (isNaN(minhaCota) || minhaCota < 0) minhaCota = 1;
+  minhaCota = Number(minhaCota.toFixed(2));
+
+  const parseV = v => {
+    if (typeof parseNumeroBR === 'function') return parseNumeroBR(v);
+    if (typeof v === 'number') return isNaN(v) ? 0 : v;
+    const s = String(v || '').trim().replace(/R\$/gi, '').replace(/\s+/g, '');
+    if (!s) return 0;
+    return s.includes(',') ? (parseFloat(s.replace(/\./g, '').replace(',', '.')) || 0) : (parseFloat(s) || 0);
+  };
+
+  const valorDevido = Number((minhaCota * valorCota).toFixed(2));
+  const valorPago = partFixa ? Number(parseV(partFixa.valor_pago).toFixed(2)) : 0;
+  const saldoAberto = Math.max(0, Number((valorDevido - valorPago).toFixed(2)));
+  const cotaMinimaPaga = valorPago > 0 ? Math.ceil(Number((valorPago / valorCota).toFixed(4))) : 1;
+
+  return {
+    bolao,
+    valorCota,
+    minhaCota,
+    valorDevido,
+    valorPago,
+    saldoAberto,
+    cotaMinimaPaga,
+    partFixa: partFixa || null
+  };
+}
+
 function usuarioEhSuperAdmin() {
   return Boolean(state.user && (
     state.user.super_admin === true ||
@@ -786,9 +855,13 @@ function renderizarCarrosselCompactoBoloes() {
     const isAtivo = String(b.bolao_id) === String(state.bolaoId);
     const isPendente = statusMembro === 'PENDENTE';
     const cor = normalizarHexCor6(b.cor_tema, '#10b981');
+    const valorCotaFixaCard = obterValorCotaFixaBolao_(b);
+    const tipoCardSub = String(b.tipo || 'FREQUENTE').toUpperCase() === 'COMEMORATIVO'
+      ? (valorCotaFixaCard > 0 ? `Comemorativo • ${formatBRL(valorCotaFixaCard)}/cota` : 'Comemorativo')
+      : 'Frequente';
     const subTxt = isPendente
       ? 'Pendente'
-      : (isAtivo ? 'Selecionado' : (String(b.tipo || 'FREQUENTE').toUpperCase() === 'COMEMORATIVO' ? 'Comemorativo' : 'Frequente'));
+      : (isAtivo ? (valorCotaFixaCard > 0 ? `Selecionado • ${formatBRL(valorCotaFixaCard)}/cota` : 'Selecionado') : tipoCardSub);
 
     const onclickFn = isPendente
       ? `abrirPendenteDoCarrossel('${idEnc}')`
@@ -953,7 +1026,10 @@ function renderizarCarrosselBoloes() {
     else if (statusBolao !== 'ATIVO') badgeHtml = `<span class="badge badge-blue">${escapeHtml(statusBolao)}</span>`;
     else if (isAtivo) badgeHtml = `<span class="badge badge-green">ATUAL</span>`;
 
-    const tipoLabel = String(b.tipo || 'FREQUENTE').toUpperCase() === 'COMEMORATIVO' ? 'Comemorativo' : 'Frequente';
+    const valorCotaFixaHero = obterValorCotaFixaBolao_(b);
+    const tipoLabel = String(b.tipo || 'FREQUENTE').toUpperCase() === 'COMEMORATIVO'
+      ? (valorCotaFixaHero > 0 ? `Comemorativo • Cota ${formatBRL(valorCotaFixaHero)}` : 'Comemorativo')
+      : 'Frequente';
     const papelLabel = isPendente
       ? 'Aguardando aprovação'
       : (isBloqueado
@@ -1665,6 +1741,14 @@ async function carregarDashboard() {
     state.configPix = res.configPix || state.configPix;
     if (Array.isArray(res.boloes) && res.boloes.length > 0) {
       state.boloes = res.boloes;
+    }
+    if (res.bolaoAtual && res.bolaoAtual.bolao_id) {
+      const bItem = (state.boloes || []).find(b => String(b.bolao_id) === String(res.bolaoAtual.bolao_id));
+      if (bItem) {
+        if (res.bolaoAtual.valor_cota_fixa !== undefined) bItem.valor_cota_fixa = res.bolaoAtual.valor_cota_fixa;
+        if (res.bolaoAtual.data_criacao !== undefined) bItem.data_criacao = res.bolaoAtual.data_criacao;
+        if (res.bolaoAtual.minha_cota !== undefined) bItem.minha_cota = res.bolaoAtual.minha_cota;
+      }
     }
 
     const eu = state.usuarios.find(u => u.id_usuario === state.user.id_usuario);

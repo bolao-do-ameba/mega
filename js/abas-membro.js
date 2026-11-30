@@ -133,10 +133,191 @@ function copiarPix() {
 // =========================================================================
 // ABA 1: SALDO ÚNICO DO USUÁRIO NO BOLÃO (CRÉDITO OU PENDÊNCIA) + MEUS CRÉDITOS
 // =========================================================================
+function atualizarBotaoGrandePagar_(sitComem) {
+  const btnGrande = document.getElementById('btnInformarPagamentoGrande');
+  if (!btnGrande) return;
+
+  if (sitComem) {
+    if (sitComem.saldoAberto > 0) {
+      btnGrande.textContent = `＋ Informar pagamento (${formatBRL(sitComem.saldoAberto)})`;
+      btnGrande.disabled = false;
+    } else if (sitComem.valorDevido > 0) {
+      btnGrande.textContent = '✅ Cotas quitadas (aumente as cotas acima para comprar mais)';
+      btnGrande.disabled = false;
+    } else {
+      btnGrande.textContent = '＋ Informar pagamento das cotas';
+      btnGrande.disabled = false;
+    }
+  } else {
+    btnGrande.textContent = '＋ Informar pagamento / adicionar crédito';
+    btnGrande.disabled = false;
+  }
+}
+
+function ajustarPassoCotaComemorativo(delta) {
+  const inp = document.getElementById('inputMinhaCotaComem');
+  if (!inp) return;
+  const sit = typeof obterMinhaSituacaoComemorativo_ === 'function' ? obterMinhaSituacaoComemorativo_() : null;
+  const minVal = sit ? Math.max(1, sit.cotaMinimaPaga || 1) : 1;
+  const atual = parseValorMembro_(inp.value) || 0;
+  let proximo = Number((atual + delta).toFixed(2));
+  if (proximo < minVal) proximo = minVal;
+  if (proximo > 100) proximo = 100;
+  inp.value = String(proximo).replace('.', ',');
+  atualizarPreviewMinhaCotaComem();
+}
+
+function atualizarPreviewMinhaCotaComem() {
+  const inp = document.getElementById('inputMinhaCotaComem');
+  const calcEl = document.getElementById('calcMinhaCotaComem');
+  const btnSalvar = document.getElementById('btnSalvarMinhaCotaComem');
+  const sit = typeof obterMinhaSituacaoComemorativo_ === 'function' ? obterMinhaSituacaoComemorativo_() : null;
+  if (!inp || !calcEl || !sit) return;
+
+  const novaCota = Number(parseValorMembro_(inp.value).toFixed(2));
+  const novoTotal = Number((Math.max(0, novaCota) * sit.valorCota).toFixed(2));
+  const novoRestante = Math.max(0, Number((novoTotal - sit.valorPago).toFixed(2)));
+  const alterou = Math.abs(novaCota - sit.minhaCota) > 0.001;
+  const invalida = isNaN(novaCota) || novaCota <= 0 || novaCota > 100 || (novoTotal + 0.009 < sit.valorPago);
+
+  if (isNaN(novaCota) || novaCota <= 0) {
+    calcEl.innerHTML = `<span style="color:#f87171;">Informe ao menos 1 cota (máx. 100).</span>`;
+  } else if (novoTotal + 0.009 < sit.valorPago) {
+    calcEl.innerHTML = `<span style="color:#f87171;">Você já pagou <strong>${formatBRL(sit.valorPago)}</strong>. O valor das cotas (${formatBRL(novoTotal)}) não pode ser menor que o já pago.</span>`;
+  } else if (alterou) {
+    calcEl.innerHTML = `${String(novaCota).replace('.', ',')} cota(s) × ${formatBRL(sit.valorCota)} = <strong>${formatBRL(novoTotal)}</strong>` +
+      (sit.valorPago > 0 ? ` • Restante a depositar: <strong style="color:#fbbf24;">${formatBRL(novoRestante)}</strong>` : '') +
+      ` <span style="color:#fbbf24;">(toque em Salvar)</span>`;
+  } else {
+    calcEl.innerHTML = `${String(sit.minhaCota).replace('.', ',')} cota(s) × ${formatBRL(sit.valorCota)} = <strong>${formatBRL(sit.valorDevido)}</strong>` +
+      (sit.valorPago > 0 ? ` • Já pago: <strong style="color:#34d399;">${formatBRL(sit.valorPago)}</strong>` : '') +
+      ` • O valor depositado deve bater exatamente com o valor em aberto.`;
+  }
+
+  if (btnSalvar) {
+    btnSalvar.disabled = invalida || !alterou;
+  }
+}
+
+async function salvarMinhaCotaComemorativo() {
+  const inp = document.getElementById('inputMinhaCotaComem');
+  const btn = document.getElementById('btnSalvarMinhaCotaComem');
+  const fb = document.getElementById('feedbackMinhaCotaComem');
+  const sit = typeof obterMinhaSituacaoComemorativo_ === 'function' ? obterMinhaSituacaoComemorativo_() : null;
+  if (!inp || !sit) return;
+
+  const novaCota = Number(parseValorMembro_(inp.value).toFixed(2));
+  if (isNaN(novaCota) || novaCota <= 0 || novaCota > 100) {
+    showMsg('feedbackMinhaCotaComem', 'Informe uma quantidade de cotas válida (entre 1 e 100).', 'err');
+    return;
+  }
+
+  const novoTotal = Number((novaCota * sit.valorCota).toFixed(2));
+  if (novoTotal + 0.009 < sit.valorPago) {
+    showMsg('feedbackMinhaCotaComem', `Você já pagou ${formatBRL(sit.valorPago)}. Não é possível reduzir para um total menor que o valor pago.`, 'err');
+    return;
+  }
+
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Salvando...';
+  }
+  if (fb) fb.innerHTML = '';
+
+  try {
+    const res = await apiPost({
+      action: 'alterarMinhaCotaBolao',
+      bolao_id: state.bolaoId,
+      nova_cota: novaCota
+    });
+    if (!res || !res.success) {
+      throw new Error((res && res.message) || 'Não foi possível atualizar suas cotas.');
+    }
+    await carregarDashboard();
+    showMsg('feedbackMinhaCotaComem', `✅ ${escapeHtml(res.message || 'Cotas atualizadas!')}`, 'ok');
+  } catch (err) {
+    showMsg('feedbackMinhaCotaComem', escapeHtml(err.message || String(err)), 'err');
+  } finally {
+    if (btn) {
+      btn.textContent = 'Salvar cotas';
+    }
+    atualizarPreviewMinhaCotaComem();
+  }
+}
+
 function renderCardSaldoUsuarioBolao_() {
   const card = document.getElementById('cardSaldoUsuarioBolao');
   const conteudo = document.getElementById('saldoUsuarioBolaoConteudo');
   if (!card || !conteudo || !state.user) return;
+
+  // MODO COMEMORATIVO COM VALOR FIXO POR COTA
+  const sitComem = typeof obterMinhaSituacaoComemorativo_ === 'function' ? obterMinhaSituacaoComemorativo_() : null;
+  if (sitComem) {
+    atualizarBotaoGrandePagar_(sitComem);
+    card.classList.remove('saldo-positivo', 'saldo-negativo', 'saldo-zerado');
+
+    const { valorCota, minhaCota, valorDevido, valorPago, saldoAberto } = sitComem;
+    const cotaTxt = String(minhaCota).replace('.', ',');
+    const temPendencia = saldoAberto > 0;
+
+    if (temPendencia) {
+      card.classList.add('saldo-negativo');
+    } else if (valorDevido > 0) {
+      card.classList.add('saldo-positivo');
+    } else {
+      card.classList.add('saldo-zerado');
+    }
+
+    const tituloStatus = temPendencia
+      ? '⚠️ Pendência das Cotas (Comemorativo)'
+      : (valorDevido > 0 ? '✅ Cotas Quitadas (Comemorativo)' : '🎟️ Bolão Comemorativo');
+
+    const valorDestaque = temPendencia
+      ? `<div class="saldo-bolao-valor is-debt">-${formatBRL(saldoAberto)}</div>`
+      : `<div class="saldo-bolao-valor is-ok">${formatBRL(valorPago)}</div>`;
+
+    const badgeDireita = temPendencia
+      ? `<span class="badge badge-red">${escapeHtml(cotaTxt)} cota${minhaCota === 1 ? '' : 's'} • Falta pagar</span>`
+      : `<span class="badge badge-green">${escapeHtml(cotaTxt)} cota${minhaCota === 1 ? '' : 's'} • Pago</span>`;
+
+    conteudo.innerHTML = `
+      <div class="saldo-bolao-head">
+        <div>
+          <div class="saldo-bolao-label">${tituloStatus}</div>
+          ${valorDestaque}
+          <div class="muted" style="margin-top:4px; font-size:0.8rem;">
+            Cota fixa: <strong>${formatBRL(valorCota)}</strong> • Total: <strong>${formatBRL(valorDevido)}</strong> • Pago: <strong style="color:#34d399;">${formatBRL(valorPago)}</strong>
+          </div>
+        </div>
+        ${badgeDireita}
+      </div>
+
+      <div class="cota-comemorativo-box">
+        <div class="cota-comemorativo-row">
+          <div>
+            <strong style="font-size:0.9rem;">🎟️ Minhas Cotas neste Bolão</strong>
+            <div class="muted" style="font-size:0.76rem;">Escolha quantas cotas deseja participar</div>
+          </div>
+          <div class="toolbar-inline" style="gap:8px;">
+            <div class="cota-stepper">
+              <button type="button" class="cota-step-btn" onclick="ajustarPassoCotaComemorativo(-1)" aria-label="Diminuir cota">−</button>
+              <input id="inputMinhaCotaComem" class="cota-step-input" type="text" inputmode="decimal" value="${escapeHtml(cotaTxt)}" oninput="atualizarPreviewMinhaCotaComem()" aria-label="Quantidade de cotas" />
+              <button type="button" class="cota-step-btn" onclick="ajustarPassoCotaComemorativo(1)" aria-label="Aumentar cota">+</button>
+            </div>
+            <button id="btnSalvarMinhaCotaComem" type="button" class="btn-primary btn-sm" onclick="salvarMinhaCotaComemorativo()" disabled>Salvar cotas</button>
+          </div>
+        </div>
+        <div id="calcMinhaCotaComem" class="cota-comemorativo-calc"></div>
+        <div id="feedbackMinhaCotaComem"></div>
+      </div>
+    `;
+
+    atualizarPreviewMinhaCotaComem();
+    return;
+  }
+
+  // MODO FREQUENTE (COMPORTAMENTO ORIGINAL INALTERADO)
+  atualizarBotaoGrandePagar_(null);
 
   const meuUid = String(state.user.id_usuario || '').trim();
   const minhasAbertas = (state.participacoes || []).filter(p =>
@@ -739,7 +920,16 @@ function calcularDadosResumoPivot_() {
     const pago = parseValorMembro_(p.valor_pago);
     const saldo = Math.max(0, Number((devido - pago).toFixed(2)));
 
-    const infoMes = mapaRodadaMes[p.id_rodada] || { key: '0000-00', label: 'Sem data' };
+    let infoMes = mapaRodadaMes[p.id_rodada];
+    if (!infoMes) {
+      if (String(p.id_rodada || '').startsWith('COTA_FIXA_')) {
+        const bAtual = typeof obterBolaoAtivoLocal === 'function' ? obterBolaoAtivoLocal() : null;
+        const dataRef = (bAtual && bAtual.data_criacao) || p.data_pagamento || new Date().toISOString();
+        infoMes = extrairChaveMes(dataRef);
+      } else {
+        infoMes = { key: '0000-00', label: 'Sem data' };
+      }
+    }
     const { cel, mesObj } = garantirCelulaMes_(mObj, infoMes);
 
     cel.consumo = Number((cel.consumo + devido).toFixed(2));
@@ -908,7 +1098,9 @@ function renderResumoDepositos_(geralDepositado, geralCreditoDisp) {
     const rodada = (state.rodadas || []).find(r => String(r.id_rodada) === String(p.id_rodada));
     const tituloRodada = rodada
       ? (typeof obterTituloPadraoRodada_ === 'function' ? obterTituloPadraoRodada_(rodada) : rodada.descricao)
-      : p.id_rodada;
+      : (String(p.id_rodada || '').startsWith('COTA_FIXA_')
+          ? `Cota Fixa (${String(p.fracao_cota || 1).replace('.', ',')} cota${Number(p.fracao_cota) === 1 ? '' : 's'})`
+          : p.id_rodada);
     const links = Array.isArray(p.links_comprovantes) ? p.links_comprovantes : [];
     const docHtml = links
       .map(url => `<a href="${url}" target="_blank" rel="noopener noreferrer" title="Ver comprovante" class="doc-link">📄</a>`)
@@ -1387,7 +1579,9 @@ function renderMinhasTransferencias() {
     const dataExib = p.data_pagamento || (rodada ? (rodada.data_bilhete || rodada.data_criacao) : '-');
     const tituloRodada = rodada
       ? escapeHtml(typeof obterTituloPadraoRodada_ === 'function' ? obterTituloPadraoRodada_(rodada) : rodada.descricao)
-      : p.id_rodada;
+      : (String(p.id_rodada || '').startsWith('COTA_FIXA_')
+          ? escapeHtml(`Cota Fixa (${String(p.fracao_cota || 1).replace('.', ',')} cota${Number(p.fracao_cota) === 1 ? '' : 's'})`)
+          : escapeHtml(p.id_rodada));
 
     return `
       <tr>

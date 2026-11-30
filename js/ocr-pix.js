@@ -35,7 +35,9 @@ function obterMinhasPendenciasOrdenadas_(idPreferencial) {
       const rod = (state.rodadas || []).find(r => String(r.id_rodada) === String(p.id_rodada));
       const titulo = rod
         ? (typeof obterTituloPadraoRodada_ === 'function' ? obterTituloPadraoRodada_(rod) : rod.descricao)
-        : p.id_rodada;
+        : (String(p.id_rodada || '').startsWith('COTA_FIXA_')
+            ? `Cota Fixa (${String(p.fracao_cota || 1).replace('.', ',')} cota${Number(p.fracao_cota) === 1 ? '' : 's'})`
+            : p.id_rodada);
       return { ...p, saldo, titulo };
     });
 
@@ -49,8 +51,75 @@ function obterMinhasPendenciasOrdenadas_(idPreferencial) {
   return abertas;
 }
 
+function validarValorDepositoComemorativo_(valorInformado) {
+  const sit = typeof obterMinhaSituacaoComemorativo_ === 'function' ? obterMinhaSituacaoComemorativo_() : null;
+  if (!sit) return { comemorativo: false, ok: true };
+
+  const val = Number(parseValorPixBR_(valorInformado).toFixed(2));
+  const { valorCota, minhaCota, valorDevido, valorPago, saldoAberto } = sit;
+  const cotaTxt = String(minhaCota).replace('.', ',');
+
+  if (minhaCota <= 0 || valorDevido <= 0) {
+    return {
+      comemorativo: true,
+      ok: false,
+      sit,
+      mensagem: 'Você ainda não definiu sua quantidade de cotas neste bolão comemorativo. Escolha suas cotas no card acima primeiro.'
+    };
+  }
+
+  if (saldoAberto <= 0) {
+    return {
+      comemorativo: true,
+      ok: false,
+      sit,
+      mensagem: `Suas ${cotaTxt} cota(s) (${formatBRL(valorDevido)}) já estão quitadas! Se quiser comprar mais cotas, aumente a quantidade no card acima antes de informar o pagamento.`
+    };
+  }
+
+  if (val <= 0) {
+    return {
+      comemorativo: true,
+      ok: false,
+      sit,
+      mensagem: `Informe exatamente ${formatBRL(saldoAberto)} para quitar suas ${cotaTxt} cota(s).`
+    };
+  }
+
+  if (Math.abs(val - saldoAberto) > 0.01) {
+    const totalComEstePag = Number((valorPago + val).toFixed(2));
+    const cotasEquiv = valorCota > 0 ? totalComEstePag / valorCota : 0;
+    const ehMultiploInteiro = cotasEquiv >= 1 && Math.abs(cotasEquiv - Math.round(cotasEquiv)) < 0.001;
+    const dica = ehMultiploInteiro
+      ? ` Dica: esse depósito fecha exatamente <strong>${Math.round(cotasEquiv)} cota(s)</strong> (${formatBRL(totalComEstePag)}) — altere suas cotas acima para ${Math.round(cotasEquiv)} se quiser comprar essa quantidade.`
+      : '';
+
+    return {
+      comemorativo: true,
+      ok: false,
+      sit,
+      mensagem: `O valor informado (<strong>${formatBRL(val)}</strong>) não bate com o saldo das suas cotas (<strong>${formatBRL(saldoAberto)}</strong> — ${cotaTxt} cota(s) × ${formatBRL(valorCota)}). Ajuste o valor do depósito ou altere sua quantidade de cotas.${dica}`
+    };
+  }
+
+  return {
+    comemorativo: true,
+    ok: true,
+    sit,
+    mensagem: `✅ Valor exato! <strong>${formatBRL(val)}</strong> quita suas <strong>${cotaTxt} cota(s)</strong> neste bolão comemorativo.`
+  };
+}
+
 function montarHtmlSimulacaoDistribuicao_(valorInformado) {
   const val = Number(parseValorPixBR_(valorInformado).toFixed(2));
+
+  // Regra exclusiva para bolões COMEMORATIVOS com cota fixa
+  const validComem = validarValorDepositoComemorativo_(val);
+  if (validComem.comemorativo) {
+    const cls = validComem.ok ? 'alert-ok' : 'alert-err';
+    return `<div class="alert ${cls}" style="margin-top:0;">${validComem.mensagem}</div>`;
+  }
+
   if (val <= 0) {
     return '<span class="muted">Informe um valor maior que R$ 0,00 para simular o lançamento.</span>';
   }
@@ -159,24 +228,48 @@ function abrirLeitorCredito() {
   state.pendenciaSelecionada = null;
   resetarCamposLeitor_();
 
-  const abertas = obterMinhasPendenciasOrdenadas_('');
-  const totalDivida = Number(abertas.reduce((acc, p) => acc + p.saldo, 0).toFixed(2));
-  const credDisp = Number(state.meuCreditoDisponivel || 0);
-
+  const sitComem = typeof obterMinhaSituacaoComemorativo_ === 'function' ? obterMinhaSituacaoComemorativo_() : null;
   const resumoEl = document.getElementById('leitorResumo');
-  if (resumoEl) {
-    if (totalDivida > 0) {
-      resumoEl.innerHTML = `Total em aberto neste bolão: <strong style="color:#f87171;">${formatBRL(totalDivida)}</strong>${credDisp > 0 ? ` • Crédito atual: <strong style="color:#34d399;">${formatBRL(credDisp)}</strong>` : ''}. O valor enviado quita suas pendências primeiro e qualquer excedente fica como <strong>crédito disponível</strong>.`;
-    } else {
-      resumoEl.innerHTML = `Você não tem pendências em aberto${credDisp > 0 ? ` (crédito atual: <strong style="color:#34d399;">${formatBRL(credDisp)}</strong>)` : ''}. Cadastre um comprovante ou valor manual para adicionar <strong>crédito antecipado</strong> neste bolão.`;
+  const manVal = document.getElementById('pagManualValor');
+  const manData = document.getElementById('pagManualData');
+  const manObs = document.getElementById('pagManualObs');
+
+  if (sitComem) {
+    if (sitComem.partFixa) {
+      state.pendenciaSelecionada = {
+        ...sitComem.partFixa,
+        saldo: sitComem.saldoAberto,
+        titulo: `Cota Fixa (${String(sitComem.minhaCota).replace('.', ',')} cota(s))`
+      };
     }
+
+    const cotaTxt = String(sitComem.minhaCota).replace('.', ',');
+    if (resumoEl) {
+      if (sitComem.saldoAberto > 0) {
+        resumoEl.innerHTML = `Bolão Comemorativo (${escapeHtml(cotaTxt)} cota(s) × ${formatBRL(sitComem.valorCota)} = <strong>${formatBRL(sitComem.valorDevido)}</strong>). ` +
+          `Valor exato a depositar: <strong style="color:#f87171;">${formatBRL(sitComem.saldoAberto)}</strong>.`;
+      } else {
+        resumoEl.innerHTML = `Suas <strong>${escapeHtml(cotaTxt)} cota(s)</strong> (${formatBRL(sitComem.valorDevido)}) já estão quitadas! ` +
+          `Para adquirir mais cotas, aumente a quantidade no card acima primeiro.`;
+      }
+    }
+    if (manVal) manVal.value = sitComem.saldoAberto > 0 ? sitComem.saldoAberto.toFixed(2).replace('.', ',') : '';
+  } else {
+    const abertas = obterMinhasPendenciasOrdenadas_('');
+    const totalDivida = Number(abertas.reduce((acc, p) => acc + p.saldo, 0).toFixed(2));
+    const credDisp = Number(state.meuCreditoDisponivel || 0);
+
+    if (resumoEl) {
+      if (totalDivida > 0) {
+        resumoEl.innerHTML = `Total em aberto neste bolão: <strong style="color:#f87171;">${formatBRL(totalDivida)}</strong>${credDisp > 0 ? ` • Crédito atual: <strong style="color:#34d399;">${formatBRL(credDisp)}</strong>` : ''}. O valor enviado quita suas pendências primeiro e qualquer excedente fica como <strong>crédito disponível</strong>.`;
+      } else {
+        resumoEl.innerHTML = `Você não tem pendências em aberto${credDisp > 0 ? ` (crédito atual: <strong style="color:#34d399;">${formatBRL(credDisp)}</strong>)` : ''}. Cadastre um comprovante ou valor manual para adicionar <strong>crédito antecipado</strong> neste bolão.`;
+      }
+    }
+    if (manVal) manVal.value = '';
   }
 
-  const manVal = document.getElementById('pagManualValor');
-  if (manVal) manVal.value = '';
-  const manData = document.getElementById('pagManualData');
   if (manData) manData.value = typeof hojeISO_ === 'function' ? hojeISO_() : '';
-  const manObs = document.getElementById('pagManualObs');
   if (manObs) manObs.value = '';
 
   trocarModoLeitorPag('ocr');
@@ -503,9 +596,13 @@ async function processarComprovante(event) {
 
 function atualizarPreviewSplitOcr() {
   const el = document.getElementById('ocrPagSplitPreview');
-  if (!el) return;
+  const btn = document.getElementById('btnConfirmarOcrPag');
   const val = document.getElementById('ocrPagValor')?.value || '';
-  el.innerHTML = montarHtmlSimulacaoDistribuicao_(val);
+  if (el) el.innerHTML = montarHtmlSimulacaoDistribuicao_(val);
+  if (btn) {
+    const validComem = validarValorDepositoComemorativo_(val);
+    btn.disabled = validComem.comemorativo && !validComem.ok;
+  }
 }
 
 async function confirmarPagamentoOcr() {
@@ -514,6 +611,12 @@ async function confirmarPagamentoOcr() {
 
   if (valor <= 0) {
     showMsg('leitorResultado', 'Informe um valor maior que R$ 0,00.', 'err');
+    return;
+  }
+
+  const validComemOcr = validarValorDepositoComemorativo_(valor);
+  if (validComemOcr.comemorativo && !validComemOcr.ok) {
+    showMsg('leitorResultado', validComemOcr.mensagem, 'err');
     return;
   }
 
@@ -571,9 +674,13 @@ async function confirmarPagamentoOcr() {
 // =========================================================================
 function atualizarPreviewPagManual() {
   const el = document.getElementById('pagManualPreview');
-  if (!el) return;
+  const btn = document.getElementById('btnSalvarPagManual');
   const val = document.getElementById('pagManualValor')?.value || '';
-  el.innerHTML = montarHtmlSimulacaoDistribuicao_(val);
+  if (el) el.innerHTML = montarHtmlSimulacaoDistribuicao_(val);
+  if (btn) {
+    const validComem = validarValorDepositoComemorativo_(val);
+    btn.disabled = validComem.comemorativo && !validComem.ok;
+  }
 }
 
 async function salvarPagamentoManualUsuario() {
@@ -586,6 +693,12 @@ async function salvarPagamentoManualUsuario() {
 
   if (valor <= 0) {
     showMsg('leitorResultado', 'Informe um valor maior que R$ 0,00.', 'err');
+    return;
+  }
+
+  const validComemMan = validarValorDepositoComemorativo_(valor);
+  if (validComemMan.comemorativo && !validComemMan.ok) {
+    showMsg('leitorResultado', validComemMan.mensagem, 'err');
     return;
   }
 

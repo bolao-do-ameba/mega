@@ -487,9 +487,13 @@ function renderAdminFormRodada() {
 
   const notaEl = document.getElementById('prevCotasPadraoNota');
   const participantes = obterParticipantesPadraoBolao_();
+  const ehComemFixo = typeof bolaoEhComemorativoFixo_ === 'function' && bolaoEhComemorativoFixo_(bolao);
+  const valorCotaFixa = ehComemFixo ? obterValorCotaFixaBolao_(bolao) : 0;
 
   if (notaEl) {
-    if (!Array.isArray(state.usuarios) || state.usuarios.length === 0) {
+    if (ehComemFixo) {
+      notaEl.innerHTML = `🎉 <strong>Bolão Comemorativo</strong> (cota fixa de <strong>${formatBRL(valorCotaFixa)}</strong>): esta rodada salva os jogos e concursos para conferência <strong>sem gerar cobrança extra</strong> aos membros (eles já pagam pelas cotas fixas).`;
+    } else if (!Array.isArray(state.usuarios) || state.usuarios.length === 0) {
       notaEl.innerHTML = `Nenhum membro carregado. <button type="button" class="btn-secondary icon-action-btn" style="margin-left:6px;" onclick="recarregarParticipantesCadastro()">↻ Carregar membros</button>`;
     } else if (participantes.length === 0) {
       notaEl.innerHTML = `Nenhum membro possui cota maior que 0 neste bolão. Configure as cotas em <strong>Admin → Bolões → Membros</strong>.`;
@@ -502,6 +506,10 @@ function renderAdminFormRodada() {
 }
 
 function recalcularPreviewRodada() {
+  const bolao = obterBolaoAtivoLocal();
+  const ehComemFixo = typeof bolaoEhComemorativoFixo_ === 'function' && bolaoEhComemorativoFixo_(bolao);
+  const valorCotaFixa = ehComemFixo ? obterValorCotaFixaBolao_(bolao) : 0;
+
   const participantes = obterParticipantesPadraoBolao_();
   const valorTotal = parseNumeroBR(document.getElementById('rodadaValorTotal')?.value);
   const concIni = parseInt(String(document.getElementById('rodadaConcurso')?.value || '').replace(/\D/g, ''), 10);
@@ -520,6 +528,39 @@ function recalcularPreviewRodada() {
   totalEl.textContent = totalCotas.toString().replace('.', ',');
 
   let motivoBloqueio = '';
+  if (ehComemFixo) {
+    if (isNaN(concIni) || concIni <= 0) {
+      statusEl.className = 'badge badge-blue';
+      statusEl.textContent = 'Informe conc.';
+      motivoBloqueio = 'Informe o Concurso Inicial (e Final, se for Teimosinha) para gerar a descrição da rodada.';
+      btn.disabled = true;
+    } else if (concFimInvalido) {
+      statusEl.className = 'badge badge-red';
+      statusEl.textContent = 'Conc. inválido';
+      motivoBloqueio = 'O Concurso Final não pode ser menor que o Concurso Inicial.';
+      btn.disabled = true;
+    } else if (valorTotal <= 0) {
+      statusEl.className = 'badge badge-amber';
+      statusEl.textContent = 'Sem valor';
+      motivoBloqueio = 'Informe o Valor Total gasto nos jogos desta rodada para liberar o botão Salvar Rodada.';
+      btn.disabled = true;
+    } else {
+      statusEl.className = 'badge badge-green';
+      statusEl.textContent = 'Cota Fixa ✓';
+      btn.disabled = false;
+    }
+
+    if (hintEl) {
+      hintEl.innerHTML = motivoBloqueio
+        ? `<span style="color:#fbbf24;">💡 ${motivoBloqueio}</span>`
+        : '';
+    }
+
+    document.getElementById('prevValorInteira').textContent = formatBRL(valorCotaFixa);
+    document.getElementById('prevValorMeia').textContent = formatBRL(valorCotaFixa / 2);
+    return;
+  }
+
   if (totalCotas === 0) {
     statusEl.className = 'badge badge-red';
     statusEl.textContent = 'Sem cotas';
@@ -648,7 +689,8 @@ async function criarNovaRodada() {
     : `${iniNum} a ${fimFinal}`;
 
   const participantes = obterParticipantesPadraoBolao_();
-  if (valorTotal <= 0 || participantes.length === 0) {
+  const ehComemFixo = typeof bolaoEhComemorativoFixo_ === 'function' && bolaoEhComemorativoFixo_();
+  if (valorTotal <= 0 || (!ehComemFixo && participantes.length === 0)) {
     showMsg('adminRodadaFeedback', 'Informe o valor total e configure as cotas dos membros do bolão.', 'err');
     return;
   }
@@ -769,13 +811,21 @@ async function decidirSolicitacaoAdmin(idEncoded, decisao) {
 // =========================================================================
 // MODAL DE CRIAR NOVO BOLÃO
 // =========================================================================
+function aoTrocarTipoNovoBolao() {
+  const tipo = String(document.getElementById('novoBolaoTipo')?.value || 'COMEMORATIVO').toUpperCase();
+  document.getElementById('wrapNovoBolaoValorCota')?.classList.toggle('hidden', tipo !== 'COMEMORATIVO');
+}
+
 function abrirModalCriarBolao() {
   if (!usuarioEhSuperAdmin()) return;
-  ['novoBolaoNome', 'novoBolaoAdminTelefone', 'novoBolaoRecebedor', 'novoBolaoPix', 'novoBolaoPasta']
+  ['novoBolaoNome', 'novoBolaoAdminTelefone', 'novoBolaoRecebedor', 'novoBolaoPix', 'novoBolaoPasta', 'novoBolaoValorCotaFixa']
     .forEach(id => {
       const el = document.getElementById(id);
       if (el) el.value = '';
     });
+  const tipoEl = document.getElementById('novoBolaoTipo');
+  if (tipoEl) tipoEl.value = 'COMEMORATIVO';
+  aoTrocarTipoNovoBolao();
   const corEl = document.getElementById('novoBolaoCor');
   if (corEl) corEl.value = '#10b981';
   const fb = document.getElementById('feedbackCriarBolaoAdmin');
@@ -788,10 +838,21 @@ function fecharModalCriarBolao() {
 }
 
 async function criarBolaoAdmin() {
+  const tipo = String(document.getElementById('novoBolaoTipo').value || 'COMEMORATIVO').toUpperCase();
+  const valorCotaFixa = tipo === 'COMEMORATIVO'
+    ? parseNumeroBR(document.getElementById('novoBolaoValorCotaFixa')?.value)
+    : 0;
+
+  if (tipo === 'COMEMORATIVO' && valorCotaFixa <= 0) {
+    showMsg('feedbackCriarBolaoAdmin', 'Informe o Valor da Cota Fixa (R$) para bolões comemorativos (ex: 20,00).', 'err');
+    return;
+  }
+
   const payload = {
     action: 'criarBolao',
     nome: document.getElementById('novoBolaoNome').value.trim(),
-    tipo: document.getElementById('novoBolaoTipo').value,
+    tipo,
+    valor_cota_fixa: valorCotaFixa,
     cor_tema: normalizarHexCor6(document.getElementById('novoBolaoCor').value, '#10b981'),
     admin_telefone: document.getElementById('novoBolaoAdminTelefone').value.trim(),
     recebedor_nome: document.getElementById('novoBolaoRecebedor').value.trim(),
@@ -892,6 +953,13 @@ async function carregarBoloesAdmin() {
   }
 }
 
+function aoTrocarTipoEditBolao(idEnc) {
+  const sel = document.getElementById('editBolaoTipo_' + idEnc);
+  const wrap = document.getElementById('wrapEditBolaoValorCota_' + idEnc);
+  if (!sel || !wrap) return;
+  wrap.classList.toggle('hidden', String(sel.value || '').toUpperCase() !== 'COMEMORATIVO');
+}
+
 function renderBoloesAdmin() {
   const alvo = document.getElementById('listaBoloesAdmin');
   if (!alvo) return;
@@ -908,9 +976,15 @@ function renderBoloesAdmin() {
     const isAtual = String(b.bolao_id) === String(state.bolaoId);
     const iniciarAberto = isAtual || (idx === 0 && !state.boloesAdmin.some(x => String(x.bolao_id) === String(state.bolaoId)));
     const statusUpper = String(b.status || 'ATIVO').toUpperCase();
+    const ehComemorativo = String(b.tipo || 'FREQUENTE').toUpperCase() === 'COMEMORATIVO';
+    const valorCotaFixa = parseNumeroBR(b.valor_cota_fixa);
+    const valorCotaStr = valorCotaFixa > 0 ? valorCotaFixa.toFixed(2).replace('.', ',') : '';
     const linkConvite = montarLinkConvitePorCodigo(b.codigo_convite);
 
     const badgeAtual = isAtual ? `<span class="badge badge-blue">ATUAL</span>` : '';
+    const badgeCota = (ehComemorativo && valorCotaFixa > 0)
+      ? `<span class="cota-fixa-pill">Cota ${formatBRL(valorCotaFixa)}</span>`
+      : '';
     const badgeStatus = `<span class="badge ${statusUpper === 'ATIVO' ? 'badge-green' : 'badge-amber'}">${escapeHtml(statusUpper)}</span>`;
 
     return `
@@ -921,6 +995,7 @@ function renderBoloesAdmin() {
             <strong>🍀 ${escapeHtml(b.nome)}</strong>
           </div>
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            ${badgeCota}
             ${badgeAtual}
             ${badgeStatus}
           </div>
@@ -931,10 +1006,14 @@ function renderBoloesAdmin() {
             <div><label>Nome</label><input id="editBolaoNome_${idEnc}" value="${escapeHtml(b.nome)}" /></div>
             <div>
               <label>Tipo</label>
-              <select id="editBolaoTipo_${idEnc}">
-                <option value="FREQUENTE" ${String(b.tipo).toUpperCase() === 'FREQUENTE' ? 'selected' : ''}>Frequente</option>
-                <option value="COMEMORATIVO" ${String(b.tipo).toUpperCase() === 'COMEMORATIVO' ? 'selected' : ''}>Comemorativo</option>
+              <select id="editBolaoTipo_${idEnc}" onchange="aoTrocarTipoEditBolao('${idEnc}')">
+                <option value="FREQUENTE" ${!ehComemorativo ? 'selected' : ''}>Frequente</option>
+                <option value="COMEMORATIVO" ${ehComemorativo ? 'selected' : ''}>Comemorativo</option>
               </select>
+            </div>
+            <div id="wrapEditBolaoValorCota_${idEnc}" class="${ehComemorativo ? '' : 'hidden'}">
+              <label>Valor da Cota Fixa (R$)</label>
+              <input id="editBolaoValorCota_${idEnc}" type="text" inputmode="decimal" placeholder="Ex: 20,00" value="${escapeHtml(valorCotaStr)}" />
             </div>
             <div>
               <label>Cor do Card</label>
@@ -1007,17 +1086,27 @@ function aoAlternarAcordeaoBolao(detailsEl, idEnc) {
 
 async function salvarEdicaoBolaoAdmin(idEncoded) {
   const id = decodeURIComponent(String(idEncoded || ''));
+  const tipo = String(document.getElementById('editBolaoTipo_' + idEncoded).value || 'FREQUENTE').toUpperCase();
+  const valorCotaFixa = tipo === 'COMEMORATIVO'
+    ? parseNumeroBR(document.getElementById('editBolaoValorCota_' + idEncoded)?.value)
+    : 0;
   const recebedor = document.getElementById('editBolaoRecebedor_' + idEncoded).value.trim();
   const chavePix = document.getElementById('editBolaoPix_' + idEncoded).value.trim();
   const pastaDrive = document.getElementById('editBolaoPasta_' + idEncoded).value.trim();
   const corTema = normalizarHexCor6(document.getElementById('editBolaoCor_' + idEncoded).value, '#10b981');
+
+  if (tipo === 'COMEMORATIVO' && valorCotaFixa <= 0) {
+    showMsg('feedbackBolaoItem_' + idEncoded, 'Informe o Valor da Cota Fixa (R$) para bolões comemorativos (ex: 20,00).', 'err');
+    return;
+  }
 
   try {
     const res = await apiPost({
       action: 'atualizarBolao',
       bolao_id: id,
       nome: document.getElementById('editBolaoNome_' + idEncoded).value.trim(),
-      tipo: document.getElementById('editBolaoTipo_' + idEncoded).value,
+      tipo,
+      valor_cota_fixa: valorCotaFixa,
       cor_tema: corTema,
       recebedor_nome: recebedor,
       chave_pix: chavePix,
@@ -1030,10 +1119,11 @@ async function salvarEdicaoBolaoAdmin(idEncoded) {
       state.configPix.NOME_RECEBEDOR = recebedor;
       state.configPix.CHAVE_PIX = chavePix;
       aplicarConfigPixNaInterface();
+      await carregarDashboard();
+    } else {
+      await atualizarListaBoloesUsuario();
+      await carregarBoloesAdmin();
     }
-
-    await atualizarListaBoloesUsuario();
-    await carregarBoloesAdmin();
     showMsg('feedbackBolaoItem_' + idEncoded, `✅ ${res.message || 'Bolão atualizado.'}`, 'ok');
   } catch (err) {
     showMsg('feedbackBolaoItem_' + idEncoded, err.message || String(err), 'err');
@@ -1159,17 +1249,22 @@ function renderMembrosDoBolao(bolaoId, lista) {
     const aprovado = status === 'APROVADO';
     const papel = String(m.papel || 'participante').toLowerCase();
     const podeEditar = aprovado && status !== 'REMOVIDO';
+    const bolaoAdminObj = (state.boloesAdmin || []).find(b => String(b.bolao_id) === String(bolaoId)) || null;
+    const ehComemBolao = bolaoAdminObj && String(bolaoAdminObj.tipo || '').toUpperCase() === 'COMEMORATIVO' && parseNumeroBR(bolaoAdminObj.valor_cota_fixa) > 0;
+    const valCotaBolao = ehComemBolao ? parseNumeroBR(bolaoAdminObj.valor_cota_fixa) : 0;
+
     const cotaNum = obterCotaPadraoUsuario_(m);
     const cotaStr = String(cotaNum);
-    const opcoesCota = ['0', '0.5', '1', '1.5', '2', '2.5', '3'];
+    const opcoesCota = ['0', '0.5', '1', '1.5', '2', '2.5', '3', '4', '5', '6', '7', '8', '9', '10'];
     if (!opcoesCota.includes(cotaStr)) opcoesCota.push(cotaStr);
+    const infoValorFixo = ehComemBolao ? ` (${formatBRL(cotaNum * valCotaBolao)})` : '';
 
     return `
       <div class="member-mini-item">
         <div class="admin-item-top">
           <div>
             <strong>${escapeHtml(m.nome || 'Participante')}</strong>
-            <div class="admin-item-meta">${escapeHtml(m.telefone || '—')} • Cota padrão: <strong>${cotaStr.replace('.', ',')}</strong></div>
+            <div class="admin-item-meta">${escapeHtml(m.telefone || '—')} • Cota: <strong>${cotaStr.replace('.', ',')}${escapeHtml(infoValorFixo)}</strong></div>
           </div>
           <span class="badge ${aprovado ? 'badge-green' : (status === 'PENDENTE' ? 'badge-amber' : 'badge-red')}">${escapeHtml(status)}</span>
         </div>
@@ -1177,7 +1272,9 @@ function renderMembrosDoBolao(bolaoId, lista) {
           <div class="toolbar-inline" style="margin-top:8px;">
             <select style="flex:1; min-width:118px; padding:7px 9px; font-size:0.82rem;" aria-label="Cota padrão de ${escapeHtml(m.nome)}" onchange="alterarCotaMembroNoBolao('${idEnc}','${uidEnc}',this.value)">
               ${opcoesCota.map(op => {
-                const lbl = op === '0' ? 'Cota: 0' : (op === '0.5' ? 'Cota: 0,5' : `Cota: ${op.replace('.', ',')}`);
+                const opNum = parseFloat(op);
+                const valOp = ehComemBolao && !isNaN(opNum) ? ` (${formatBRL(opNum * valCotaBolao)})` : '';
+                const lbl = op === '0' ? 'Cota: 0' : (op === '0.5' ? `Cota: 0,5${valOp}` : `Cota: ${op.replace('.', ',')}${valOp}`);
                 return `<option value="${op}" ${cotaStr === op ? 'selected' : ''}>${lbl}</option>`;
               }).join('')}
             </select>

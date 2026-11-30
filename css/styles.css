@@ -1962,3 +1962,79 @@ details.bolao-config-accordion .concurso-chevron {
   font-weight: 500;
   color: var(--muted);
 }
+
+/* =========================================================================
+   ATUALIZAÇÕES v11 — BOLÃO COMEMORATIVO (COTA FIXA & SELETOR DE COTAS)
+   ========================================================================= */
+.cota-comemorativo-box {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+.cota-comemorativo-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.cota-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(11, 19, 32, 0.72);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 4px;
+}
+.cota-step-btn {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  padding: 0;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 1.2rem;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.cota-step-btn:hover:not(:disabled) {
+  border-color: var(--primary);
+  color: #34d399;
+}
+.cota-step-input {
+  width: 64px;
+  height: 36px;
+  padding: 4px 6px;
+  text-align: center;
+  font-weight: 800;
+  font-size: 1rem;
+  background: transparent;
+  border: none;
+  color: var(--text);
+}
+.cota-step-input:focus {
+  border: none;
+  outline: none;
+}
+.cota-comemorativo-calc {
+  font-size: 0.82rem;
+  color: #cbd5e1;
+  margin-top: 8px;
+}
+.cota-fixa-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.42);
+  color: #fde68a;
+  font-size: 0.72rem;
+  font-weight: 700;
+}

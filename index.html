@@ -13,7 +13,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Bolão Ameba" />
 
-  <link rel="stylesheet" href="./css/styles.css?v=15" />
+  <link rel="stylesheet" href="./css/styles.css?v=16" />
 
   <script src="./config.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
@@ -820,10 +820,14 @@
       </div>
       <div>
         <label for="novoBolaoTipo">Tipo</label>
-        <select id="novoBolaoTipo">
+        <select id="novoBolaoTipo" onchange="aoTrocarTipoNovoBolao()">
           <option value="COMEMORATIVO">Comemorativo</option>
           <option value="FREQUENTE">Frequente</option>
         </select>
+      </div>
+      <div id="wrapNovoBolaoValorCota">
+        <label for="novoBolaoValorCotaFixa">Valor da Cota Fixa (R$)</label>
+        <input id="novoBolaoValorCotaFixa" type="text" inputmode="decimal" placeholder="Ex: 20,00" />
       </div>
       <div>
         <label for="novoBolaoCor">Cor do Card</label>
@@ -916,6 +920,13 @@
           <option value="2">2</option>
           <option value="2.5">2,5</option>
           <option value="3">3</option>
+          <option value="4">4</option>
+          <option value="5">5</option>
+          <option value="6">6</option>
+          <option value="7">7</option>
+          <option value="8">8</option>
+          <option value="9">9</option>
+          <option value="10">10</option>
           <option value="0">0 (Sem cota)</option>
         </select>
       </div>
@@ -1216,12 +1227,12 @@
 </div>
 
 <!-- MÓDULOS JAVASCRIPT (CARREGADOS EM ORDEM) -->
-<script src="./js/core.js?v=15"></script>
-<script src="./js/convite.js?v=15"></script>
-<script src="./js/ocr-pix.js?v=15"></script>
-<script src="./js/ocr-bilhete.js?v=15"></script>
-<script src="./js/abas-membro.js?v=15"></script>
-<script src="./js/abas-admin.js?v=15"></script>
-<script src="./js/tour.js?v=15"></script>
+<script src="./js/core.js?v=16"></script>
+<script src="./js/convite.js?v=16"></script>
+<script src="./js/ocr-pix.js?v=16"></script>
+<script src="./js/ocr-bilhete.js?v=16"></script>
+<script src="./js/abas-membro.js?v=16"></script>
+<script src="./js/abas-admin.js?v=16"></script>
+<script src="./js/tour.js?v=16"></script>
 </body>
 </html>
