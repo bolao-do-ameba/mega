@@ -908,7 +908,7 @@ function montarLinkConvitePorCodigo(codigo) {
   return url.toString();
 }
 
-async function carregarBoloesAdmin() {
+async function carregarBoloesAdmin(bolaoIdManterAberto) {
   const alvo = document.getElementById('listaBoloesAdmin');
   if (!usuarioEhAdminNoBolao()) return;
   if (alvo) alvo.innerHTML = '<div class="muted">Carregando...</div>';
@@ -941,12 +941,16 @@ async function carregarBoloesAdmin() {
     });
 
     state.boloesAdmin = lista;
-    renderBoloesAdmin();
+    renderBoloesAdmin(bolaoIdManterAberto);
 
-    if (lista.some(b => String(b.bolao_id) === String(state.bolaoId))) {
-      await carregarMembrosDoBolao(state.bolaoId, true);
-    } else if (lista.length > 0) {
-      await carregarMembrosDoBolao(lista[0].bolao_id, true);
+    const idAbrirMembros = bolaoIdManterAberto && lista.some(b => String(b.bolao_id) === String(bolaoIdManterAberto))
+      ? String(bolaoIdManterAberto)
+      : (lista.some(b => String(b.bolao_id) === String(state.bolaoId))
+          ? String(state.bolaoId)
+          : (lista.length > 0 ? String(lista[0].bolao_id) : ''));
+
+    if (idAbrirMembros) {
+      await carregarMembrosDoBolao(idAbrirMembros, true);
     }
   } catch (err) {
     if (alvo) alvo.innerHTML = `<div class="alert alert-err">${escapeHtml(err.message || err)}</div>`;
@@ -960,7 +964,7 @@ function aoTrocarTipoEditBolao(idEnc) {
   wrap.classList.toggle('hidden', String(sel.value || '').toUpperCase() !== 'COMEMORATIVO');
 }
 
-function renderBoloesAdmin() {
+function renderBoloesAdmin(bolaoIdManterAberto) {
   const alvo = document.getElementById('listaBoloesAdmin');
   if (!alvo) return;
   if (!state.boloesAdmin.length) {
@@ -969,12 +973,15 @@ function renderBoloesAdmin() {
   }
 
   const isSuper = usuarioEhSuperAdmin();
+  const idFoco = String(bolaoIdManterAberto || '').trim();
 
   alvo.innerHTML = state.boloesAdmin.map((b, idx) => {
     const idEnc = encodeURIComponent(String(b.bolao_id || ''));
     const cor = normalizarHexCor6(b.cor_tema, '#10b981');
     const isAtual = String(b.bolao_id) === String(state.bolaoId);
-    const iniciarAberto = isAtual || (idx === 0 && !state.boloesAdmin.some(x => String(x.bolao_id) === String(state.bolaoId)));
+    const iniciarAberto = idFoco
+      ? String(b.bolao_id) === idFoco
+      : (isAtual || (idx === 0 && !state.boloesAdmin.some(x => String(x.bolao_id) === String(state.bolaoId))));
     const statusUpper = String(b.status || 'ATIVO').toUpperCase();
     const ehComemorativo = String(b.tipo || 'FREQUENTE').toUpperCase() === 'COMEMORATIVO';
     const valorCotaFixa = parseNumeroBR(b.valor_cota_fixa);
@@ -1025,7 +1032,7 @@ function renderBoloesAdmin() {
           </div>
 
           <div class="admin-item-actions">
-            <button type="button" class="btn-primary btn-sm" onclick="salvarEdicaoBolaoAdmin('${idEnc}')">Salvar</button>
+            <button id="btnSalvarBolao_${idEnc}" type="button" class="btn-primary btn-sm" onclick="salvarEdicaoBolaoAdmin('${idEnc}')">Salvar</button>
             ${!isAtual ? `<button type="button" class="btn-secondary btn-sm" onclick="trocarBolaoAtivo('${idEnc}', true)">Selecionar</button>` : ''}
             ${isSuper && statusUpper === 'ATIVO' ? `<button type="button" class="btn-danger btn-sm" onclick="arquivarBolaoAdmin('${idEnc}')">Arquivar</button>` : ''}
           </div>
@@ -1086,25 +1093,43 @@ function aoAlternarAcordeaoBolao(detailsEl, idEnc) {
 
 async function salvarEdicaoBolaoAdmin(idEncoded) {
   const id = decodeURIComponent(String(idEncoded || ''));
-  const tipo = String(document.getElementById('editBolaoTipo_' + idEncoded).value || 'FREQUENTE').toUpperCase();
-  const valorCotaFixa = tipo === 'COMEMORATIVO'
-    ? parseNumeroBR(document.getElementById('editBolaoValorCota_' + idEncoded)?.value)
-    : 0;
-  const recebedor = document.getElementById('editBolaoRecebedor_' + idEncoded).value.trim();
-  const chavePix = document.getElementById('editBolaoPix_' + idEncoded).value.trim();
-  const pastaDrive = document.getElementById('editBolaoPasta_' + idEncoded).value.trim();
-  const corTema = normalizarHexCor6(document.getElementById('editBolaoCor_' + idEncoded).value, '#10b981');
-
-  if (tipo === 'COMEMORATIVO' && valorCotaFixa <= 0) {
-    showMsg('feedbackBolaoItem_' + idEncoded, 'Informe o Valor da Cota Fixa (R$) para bolões comemorativos (ex: 20,00).', 'err');
-    return;
-  }
+  const fbId = 'feedbackBolaoItem_' + idEncoded;
+  const btn = document.getElementById('btnSalvarBolao_' + idEncoded);
 
   try {
+    const nome = String(document.getElementById('editBolaoNome_' + idEncoded)?.value || '').trim();
+    const tipo = String(document.getElementById('editBolaoTipo_' + idEncoded)?.value || 'FREQUENTE').toUpperCase();
+    const valorCotaFixa = tipo === 'COMEMORATIVO'
+      ? parseNumeroBR(document.getElementById('editBolaoValorCota_' + idEncoded)?.value)
+      : 0;
+    const recebedor = String(document.getElementById('editBolaoRecebedor_' + idEncoded)?.value || '').trim();
+    const chavePix = String(document.getElementById('editBolaoPix_' + idEncoded)?.value || '').trim();
+    const pastaDrive = String(document.getElementById('editBolaoPasta_' + idEncoded)?.value || '').trim();
+    const corTema = normalizarHexCor6(document.getElementById('editBolaoCor_' + idEncoded)?.value, '#10b981');
+
+    if (nome.length < 3) {
+      showMsg(fbId, 'Informe um nome válido para o bolão (mínimo 3 caracteres).', 'err');
+      return;
+    }
+    if (tipo === 'COMEMORATIVO' && valorCotaFixa <= 0) {
+      showMsg(fbId, 'Informe o Valor da Cota Fixa (R$) para bolões comemorativos (ex: 20,00).', 'err');
+      return;
+    }
+    if (!recebedor || !chavePix) {
+      showMsg(fbId, 'Informe o Recebedor e a Chave Pix antes de salvar.', 'err');
+      return;
+    }
+
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Salvando...';
+    }
+    showMsg(fbId, '⏳ Salvando alterações do bolão...', 'warn');
+
     const res = await apiPost({
       action: 'atualizarBolao',
       bolao_id: id,
-      nome: document.getElementById('editBolaoNome_' + idEncoded).value.trim(),
+      nome,
       tipo,
       valor_cota_fixa: valorCotaFixa,
       cor_tema: corTema,
@@ -1112,7 +1137,11 @@ async function salvarEdicaoBolaoAdmin(idEncoded) {
       chave_pix: chavePix,
       pasta_drive: pastaDrive
     });
-    if (!res.success) throw new Error(res.message || 'Erro ao salvar.');
+    if (!res || !res.success) {
+      throw new Error((res && res.message) || 'Erro ao salvar.');
+    }
+
+    const gasSuportaCotaFixa = res.valor_cota_fixa !== undefined;
 
     if (id === state.bolaoId) {
       localStorage.removeItem('bolao_ameba_pix_override');
@@ -1122,11 +1151,34 @@ async function salvarEdicaoBolaoAdmin(idEncoded) {
       await carregarDashboard();
     } else {
       await atualizarListaBoloesUsuario();
-      await carregarBoloesAdmin();
     }
-    showMsg('feedbackBolaoItem_' + idEncoded, `✅ ${res.message || 'Bolão atualizado.'}`, 'ok');
+
+    await carregarBoloesAdmin(id);
+
+    const acc = document.getElementById('accordionBolao_' + idEncoded);
+    if (acc) acc.open = true;
+
+    if (tipo === 'COMEMORATIVO' && !gasSuportaCotaFixa) {
+      showMsg(
+        fbId,
+        '⚠️ Os dados básicos foram salvos, mas o <strong>Google Apps Script ainda está na versão antiga</strong> e ignorou o Valor da Cota Fixa. Cole o <code>bolao_gas_v15_final.js</code> no GAS e publique em <strong>Implantar → Gerenciar implantações → Editar → Nova versão → Implantar</strong>.',
+        'err'
+      );
+      return;
+    }
+
+    const extraCota = (tipo === 'COMEMORATIVO' && valorCotaFixa > 0)
+      ? ` Cota fixa definida em <strong>${formatBRL(valorCotaFixa)}</strong>.`
+      : '';
+    showMsg(fbId, `✅ ${escapeHtml(res.message || 'Bolão atualizado.')}${extraCota}`, 'ok');
   } catch (err) {
-    showMsg('feedbackBolaoItem_' + idEncoded, err.message || String(err), 'err');
+    showMsg(fbId, `❌ ${escapeHtml(err && err.message ? err.message : String(err))}`, 'err');
+  } finally {
+    const btnAtual = document.getElementById('btnSalvarBolao_' + idEncoded);
+    if (btnAtual) {
+      btnAtual.disabled = false;
+      btnAtual.textContent = 'Salvar';
+    }
   }
 }
 
