@@ -49,6 +49,7 @@ async function abrirCadastroJogos() {
   if (!Array.isArray(state.jogosBuilderNovo) || state.jogosBuilderNovo.length === 0) {
     state.jogosBuilderNovo = [[]];
   }
+  state.valorRodadaEditadoManualmente = false;
 
   card.classList.remove('hidden');
   renderAdminFormRodada();
@@ -505,10 +506,59 @@ function renderAdminFormRodada() {
   recalcularPreviewRodada();
 }
 
+function aoDigitarValorManualNovaRodada() {
+  state.valorRodadaEditadoManualmente = true;
+  recalcularPreviewRodada();
+}
+
+function aplicarValorEstimadoNovaRodada(valorNum) {
+  const inp = document.getElementById('rodadaValorTotal');
+  if (!inp) return;
+  const v = Number((Number(valorNum) || 0).toFixed(2));
+  if (v > 0) {
+    inp.value = v.toFixed(2).replace('.', ',');
+    state.valorRodadaEditadoManualmente = false;
+    recalcularPreviewRodada();
+  }
+}
+
 function recalcularPreviewRodada() {
   const bolao = obterBolaoAtivoLocal();
   const ehComemFixo = typeof bolaoEhComemorativoFixo_ === 'function' && bolaoEhComemorativoFixo_(bolao);
   const valorCotaFixa = ehComemFixo ? obterValorCotaFixaBolao_(bolao) : 0;
+  const ehFrequente = !ehComemFixo && String((bolao && bolao.tipo) || 'FREQUENTE').toUpperCase() === 'FREQUENTE';
+  const valorJogoBase = ehFrequente && typeof obterValorJogoBaseBolao_ === 'function'
+    ? obterValorJogoBaseBolao_(bolao)
+    : 0;
+
+  // Estimativa automática para bolões frequentes usando o valor configurado por jogo de 6 dezenas
+  const estEl = document.getElementById('prevValorEstimadoJogos');
+  const concIniPre = parseInt(String(document.getElementById('rodadaConcurso')?.value || '').replace(/\D/g, ''), 10);
+  const concFimPre = parseInt(String(document.getElementById('rodadaConcursoFim')?.value || '').replace(/\D/g, ''), 10);
+  const qtdConcPre = (!isNaN(concIniPre) && concIniPre > 0)
+    ? ((!isNaN(concFimPre) && concFimPre >= concIniPre && (concFimPre - concIniPre) < 50) ? (concFimPre - concIniPre + 1) : 1)
+    : 1;
+
+  if (ehFrequente && valorJogoBase > 0 && typeof calcularCustoListaJogos_ === 'function') {
+    const { jogosValidos } = extrairJogosDoBuilder('novo');
+    const custo = calcularCustoListaJogos_(jogosValidos, valorJogoBase, qtdConcPre);
+    const valInp = document.getElementById('rodadaValorTotal');
+    if (custo.valorTotal > 0 && valInp && !state.valorRodadaEditadoManualmente && Number(state.ocrValorAcumulado || 0) <= 0) {
+      valInp.value = custo.valorTotal.toFixed(2).replace('.', ',');
+    }
+    if (estEl) {
+      if (custo.totalJogos > 0) {
+        const valAtualDigitado = parseNumeroBR(valInp ? valInp.value : 0);
+        const difere = Math.abs(valAtualDigitado - custo.valorTotal) > 0.009;
+        estEl.innerHTML = `💡 Base <strong>${formatBRL(valorJogoBase)}</strong>/jogo (6 dez.): ${custo.totalJogos} jogo(s) (${custo.totalApostasSimples} aposta${custo.totalApostasSimples > 1 ? 's' : ''}) × ${qtdConcPre} conc. = <strong style="color:#34d399;">${formatBRL(custo.valorTotal)}</strong>` +
+          (difere ? ` <button type="button" class="btn-secondary icon-action-btn" style="margin-left:6px;" onclick="aplicarValorEstimadoNovaRodada(${custo.valorTotal})">Usar ${formatBRL(custo.valorTotal)}</button>` : '');
+      } else {
+        estEl.innerHTML = `💡 Jogo de 6 dezenas configurado neste bolão: <strong>${formatBRL(valorJogoBase)}</strong> (editável em Admin → Bolões).`;
+      }
+    }
+  } else if (estEl) {
+    estEl.innerHTML = '';
+  }
 
   const participantes = obterParticipantesPadraoBolao_();
   const valorTotal = parseNumeroBR(document.getElementById('rodadaValorTotal')?.value);
@@ -627,6 +677,7 @@ function limparFormularioRodada() {
 
   state.ocrFotosLidas = 0;
   state.ocrValorAcumulado = 0;
+  state.valorRodadaEditadoManualmente = false;
   state.ocrLogsAcumulados = [];
   state.jogosBuilderNovo = [[]];
 
@@ -814,6 +865,11 @@ async function decidirSolicitacaoAdmin(idEncoded, decisao) {
 function aoTrocarTipoNovoBolao() {
   const tipo = String(document.getElementById('novoBolaoTipo')?.value || 'COMEMORATIVO').toUpperCase();
   document.getElementById('wrapNovoBolaoValorCota')?.classList.toggle('hidden', tipo !== 'COMEMORATIVO');
+  document.getElementById('wrapNovoBolaoValorJogo')?.classList.toggle('hidden', tipo !== 'FREQUENTE');
+  if (tipo === 'FREQUENTE') {
+    const inpJ = document.getElementById('novoBolaoValorJogoBase');
+    if (inpJ && !String(inpJ.value || '').trim()) inpJ.value = '6,00';
+  }
 }
 
 function abrirModalCriarBolao() {
@@ -823,6 +879,8 @@ function abrirModalCriarBolao() {
       const el = document.getElementById(id);
       if (el) el.value = '';
     });
+  const valJogoEl = document.getElementById('novoBolaoValorJogoBase');
+  if (valJogoEl) valJogoEl.value = '6,00';
   const tipoEl = document.getElementById('novoBolaoTipo');
   if (tipoEl) tipoEl.value = 'COMEMORATIVO';
   aoTrocarTipoNovoBolao();
@@ -842,9 +900,16 @@ async function criarBolaoAdmin() {
   const valorCotaFixa = tipo === 'COMEMORATIVO'
     ? parseNumeroBR(document.getElementById('novoBolaoValorCotaFixa')?.value)
     : 0;
+  const valorJogoBase = tipo === 'FREQUENTE'
+    ? parseNumeroBR(document.getElementById('novoBolaoValorJogoBase')?.value || '6,00')
+    : 0;
 
   if (tipo === 'COMEMORATIVO' && valorCotaFixa <= 0) {
     showMsg('feedbackCriarBolaoAdmin', 'Informe o Valor da Cota Fixa (R$) para bolões comemorativos (ex: 20,00).', 'err');
+    return;
+  }
+  if (tipo === 'FREQUENTE' && valorJogoBase <= 0) {
+    showMsg('feedbackCriarBolaoAdmin', 'Informe o Valor do Jogo de 6 dezenas (R$) para bolões frequentes (ex: 6,00).', 'err');
     return;
   }
 
@@ -853,6 +918,7 @@ async function criarBolaoAdmin() {
     nome: document.getElementById('novoBolaoNome').value.trim(),
     tipo,
     valor_cota_fixa: valorCotaFixa,
+    valor_jogo_base: valorJogoBase,
     cor_tema: normalizarHexCor6(document.getElementById('novoBolaoCor').value, '#10b981'),
     admin_telefone: document.getElementById('novoBolaoAdminTelefone').value.trim(),
     recebedor_nome: document.getElementById('novoBolaoRecebedor').value.trim(),
@@ -959,9 +1025,16 @@ async function carregarBoloesAdmin(bolaoIdManterAberto) {
 
 function aoTrocarTipoEditBolao(idEnc) {
   const sel = document.getElementById('editBolaoTipo_' + idEnc);
-  const wrap = document.getElementById('wrapEditBolaoValorCota_' + idEnc);
-  if (!sel || !wrap) return;
-  wrap.classList.toggle('hidden', String(sel.value || '').toUpperCase() !== 'COMEMORATIVO');
+  const wrapCota = document.getElementById('wrapEditBolaoValorCota_' + idEnc);
+  const wrapJogo = document.getElementById('wrapEditBolaoValorJogo_' + idEnc);
+  if (!sel) return;
+  const tipo = String(sel.value || '').toUpperCase();
+  if (wrapCota) wrapCota.classList.toggle('hidden', tipo !== 'COMEMORATIVO');
+  if (wrapJogo) wrapJogo.classList.toggle('hidden', tipo !== 'FREQUENTE');
+  if (tipo === 'FREQUENTE') {
+    const inpJ = document.getElementById('editBolaoValorJogo_' + idEnc);
+    if (inpJ && !String(inpJ.value || '').trim()) inpJ.value = '6,00';
+  }
 }
 
 function renderBoloesAdmin(bolaoIdManterAberto) {
@@ -986,12 +1059,17 @@ function renderBoloesAdmin(bolaoIdManterAberto) {
     const ehComemorativo = String(b.tipo || 'FREQUENTE').toUpperCase() === 'COMEMORATIVO';
     const valorCotaFixa = parseNumeroBR(b.valor_cota_fixa);
     const valorCotaStr = valorCotaFixa > 0 ? valorCotaFixa.toFixed(2).replace('.', ',') : '';
+    const valorJogoRaw = parseNumeroBR(b.valor_jogo_base);
+    const valorJogoBase = valorJogoRaw > 0 ? valorJogoRaw : (!ehComemorativo ? 6 : 0);
+    const valorJogoStr = valorJogoBase > 0 ? valorJogoBase.toFixed(2).replace('.', ',') : '6,00';
     const linkConvite = montarLinkConvitePorCodigo(b.codigo_convite);
 
     const badgeAtual = isAtual ? `<span class="badge badge-blue">ATUAL</span>` : '';
     const badgeCota = (ehComemorativo && valorCotaFixa > 0)
       ? `<span class="cota-fixa-pill">Cota ${formatBRL(valorCotaFixa)}</span>`
-      : '';
+      : (!ehComemorativo && valorJogoBase > 0
+          ? `<span class="valor-jogo-pill">Jogo ${formatBRL(valorJogoBase)}</span>`
+          : '');
     const badgeStatus = `<span class="badge ${statusUpper === 'ATIVO' ? 'badge-green' : 'badge-amber'}">${escapeHtml(statusUpper)}</span>`;
 
     return `
@@ -1021,6 +1099,10 @@ function renderBoloesAdmin(bolaoIdManterAberto) {
             <div id="wrapEditBolaoValorCota_${idEnc}" class="${ehComemorativo ? '' : 'hidden'}">
               <label>Valor da Cota Fixa (R$)</label>
               <input id="editBolaoValorCota_${idEnc}" type="text" inputmode="decimal" placeholder="Ex: 20,00" value="${escapeHtml(valorCotaStr)}" />
+            </div>
+            <div id="wrapEditBolaoValorJogo_${idEnc}" class="${!ehComemorativo ? '' : 'hidden'}">
+              <label>Valor do Jogo 6 dez. (R$)</label>
+              <input id="editBolaoValorJogo_${idEnc}" type="text" inputmode="decimal" placeholder="Ex: 6,00" value="${escapeHtml(valorJogoStr)}" />
             </div>
             <div>
               <label>Cor do Card</label>
@@ -1102,6 +1184,9 @@ async function salvarEdicaoBolaoAdmin(idEncoded) {
     const valorCotaFixa = tipo === 'COMEMORATIVO'
       ? parseNumeroBR(document.getElementById('editBolaoValorCota_' + idEncoded)?.value)
       : 0;
+    const valorJogoBase = tipo === 'FREQUENTE'
+      ? parseNumeroBR(document.getElementById('editBolaoValorJogo_' + idEncoded)?.value || '6,00')
+      : 0;
     const recebedor = String(document.getElementById('editBolaoRecebedor_' + idEncoded)?.value || '').trim();
     const chavePix = String(document.getElementById('editBolaoPix_' + idEncoded)?.value || '').trim();
     const pastaDrive = String(document.getElementById('editBolaoPasta_' + idEncoded)?.value || '').trim();
@@ -1113,6 +1198,10 @@ async function salvarEdicaoBolaoAdmin(idEncoded) {
     }
     if (tipo === 'COMEMORATIVO' && valorCotaFixa <= 0) {
       showMsg(fbId, 'Informe o Valor da Cota Fixa (R$) para bolões comemorativos (ex: 20,00).', 'err');
+      return;
+    }
+    if (tipo === 'FREQUENTE' && valorJogoBase <= 0) {
+      showMsg(fbId, 'Informe o Valor do Jogo de 6 dezenas (R$) para bolões frequentes (ex: 6,00).', 'err');
       return;
     }
     if (!recebedor || !chavePix) {
@@ -1132,6 +1221,7 @@ async function salvarEdicaoBolaoAdmin(idEncoded) {
       nome,
       tipo,
       valor_cota_fixa: valorCotaFixa,
+      valor_jogo_base: valorJogoBase,
       cor_tema: corTema,
       recebedor_nome: recebedor,
       chave_pix: chavePix,
@@ -1170,7 +1260,9 @@ async function salvarEdicaoBolaoAdmin(idEncoded) {
 
     const extraCota = (tipo === 'COMEMORATIVO' && valorCotaFixa > 0)
       ? ` Cota fixa definida em <strong>${formatBRL(valorCotaFixa)}</strong>.`
-      : '';
+      : (tipo === 'FREQUENTE' && valorJogoBase > 0
+          ? ` Valor do jogo (6 dez.) definido em <strong>${formatBRL(valorJogoBase)}</strong>.`
+          : '');
     showMsg(fbId, `✅ ${escapeHtml(res.message || 'Bolão atualizado.')}${extraCota}`, 'ok');
   } catch (err) {
     showMsg(fbId, `❌ ${escapeHtml(err && err.message ? err.message : String(err))}`, 'err');
@@ -2139,5 +2231,525 @@ async function excluirResultadoConcursoAdmin() {
     alert(res.message || `Resultado do concurso ${concurso} removido.`);
   } catch (err) {
     showMsg('editResFeedback', err.message || String(err), 'err');
+  }
+}
+
+
+// =========================================================================
+// CONFIGURAÇÃO & TESTE DA CHAVE API ONESIGNAL (SUPER ADMIN)
+// =========================================================================
+function atualizarStatusCardOneSignalAdmin() {
+  const card = document.getElementById('cardConfigPushOneSignal');
+  const badge = document.getElementById('adminOneSignalOrigemBadge');
+  if (!card) return;
+  const ehSuper = typeof usuarioEhSuperAdmin === 'function' && usuarioEhSuperAdmin();
+  card.classList.toggle('hidden', !ehSuper);
+  if (!badge) return;
+  if (state.onesignalOrigemChave === 'PAINEL_ADMIN') {
+    badge.className = 'badge badge-green';
+    badge.textContent = 'Painel Admin ✓';
+  } else {
+    badge.className = 'badge badge-blue';
+    badge.textContent = 'Padrão GAS';
+  }
+}
+
+async function salvarChaveOneSignalAdmin() {
+  const inp = document.getElementById('adminOneSignalApiKey');
+  const chave = String((inp && inp.value) || '').trim();
+  if (!chave) {
+    showMsg('feedbackOneSignalAdmin', 'Cole a nova App API Key (os_v2_app_...) gerada no OneSignal.', 'err');
+    return;
+  }
+
+  const btn = document.getElementById('btnSalvarChaveOneSignal');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Validando...';
+  }
+  showMsg('feedbackOneSignalAdmin', '⏳ Validando chave junto ao OneSignal...', 'warn');
+
+  try {
+    const res = await apiPost({
+      action: 'salvarChaveOneSignal',
+      api_key: chave
+    });
+    if (!res || !res.success) {
+      throw new Error((res && res.message) || 'Falha ao salvar chave OneSignal.');
+    }
+    if (inp) inp.value = '';
+    state.onesignalOrigemChave = res.origem_chave || 'PAINEL_ADMIN';
+    atualizarStatusCardOneSignalAdmin();
+    showMsg('feedbackOneSignalAdmin', `✅ ${escapeHtml(res.message || 'Chave salva!')}`, 'ok');
+  } catch (err) {
+    showMsg('feedbackOneSignalAdmin', `❌ ${escapeHtml(err && err.message ? err.message : String(err))}`, 'err');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Salvar e Testar Chave';
+    }
+  }
+}
+
+async function testarPushOneSignalAdmin() {
+  const btn = document.getElementById('btnTestarPushOneSignal');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Enviando...';
+  }
+  showMsg('feedbackOneSignalAdmin', '⏳ Enviando Push de teste para o seu celular...', 'warn');
+
+  try {
+    const res = await apiPost({ action: 'testarPushOneSignal' });
+    if (!res || !res.success) {
+      throw new Error((res && res.message) || 'Falha ao enviar Push de teste.');
+    }
+    showMsg('feedbackOneSignalAdmin', `✅ ${escapeHtml(res.message || 'Push enviado!')}`, 'ok');
+  } catch (err) {
+    showMsg('feedbackOneSignalAdmin', `❌ ${escapeHtml(err && err.message ? err.message : String(err))}`, 'err');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '🔔 Testar Push no meu celular';
+    }
+  }
+}
+
+
+// =========================================================================
+// REPETIR JOGOS DE UM CONCURSO ANTERIOR (BOLÕES FREQUENTES / QUALQUER BOLÃO)
+// =========================================================================
+let _repConcModoAtual = 'intervalo';
+let _repConcValorManual = false;
+let _repConcCatalogo = [];
+
+function listarConcursosComJogosBolao_() {
+  const mapa = {};
+  (Array.isArray(state.rodadas) ? state.rodadas : []).forEach(r => {
+    const jogos = Array.isArray(r.jogos) ? r.jogos : [];
+    if (jogos.length === 0) return;
+    const concursos = obterConcursosDaRodadaLocal(r);
+    concursos.forEach(conc => {
+      const cStr = String(conc || '').replace(/\D/g, '');
+      if (!cStr) return;
+      if (!mapa[cStr]) {
+        mapa[cStr] = {
+          concurso: cStr,
+          num: parseInt(cStr, 10) || 0,
+          jogos: [],
+          vistos: new Set()
+        };
+      }
+      jogos.forEach(jRaw => {
+        const dez = normalizarDezenasJogo(jRaw);
+        if (dez.length < 6) return;
+        const chave = dez.join(' ');
+        if (!mapa[cStr].vistos.has(chave)) {
+          mapa[cStr].vistos.add(chave);
+          mapa[cStr].jogos.push(dez);
+        }
+      });
+    });
+  });
+
+  return Object.values(mapa)
+    .filter(item => item.jogos.length > 0)
+    .sort((a, b) => b.num - a.num);
+}
+
+function obterConcursosAlvoRepeticao_() {
+  if (_repConcModoAtual === 'avulsos') {
+    const txt = String(document.getElementById('repConcAvulsos')?.value || '').trim();
+    if (!txt) return { ok: false, motivo: 'vazio', concursos: [], display: '' };
+
+    const setNums = new Set();
+    const partes = txt.split(/[,;\s]+/).map(s => s.trim()).filter(Boolean);
+    for (let i = 0; i < partes.length; i++) {
+      const p = partes[i];
+      const mFaixa = p.match(/^(\d{1,6})\s*[-–]\s*(\d{1,6})$/);
+      if (mFaixa) {
+        const a = parseInt(mFaixa[1], 10);
+        const b = parseInt(mFaixa[2], 10);
+        if (isNaN(a) || isNaN(b) || a <= 0 || b < a) {
+          return { ok: false, motivo: `Intervalo inválido: "${p}".`, concursos: [], display: '' };
+        }
+        if ((b - a + 1) > 50) {
+          return { ok: false, motivo: `Intervalo "${p}" excede o limite de 50 concursos.`, concursos: [], display: '' };
+        }
+        for (let k = a; k <= b; k++) setNums.add(k);
+      } else if (/^\d{1,6}$/.test(p)) {
+        const n = parseInt(p, 10);
+        if (n > 0) setNums.add(n);
+      } else {
+        return { ok: false, motivo: `Valor inválido: "${p}". Use números separados por vírgula ou hífen.`, concursos: [], display: '' };
+      }
+    }
+
+    const nums = [...setNums].sort((a, b) => a - b);
+    if (nums.length === 0) return { ok: false, motivo: 'vazio', concursos: [], display: '' };
+    if (nums.length > 50) {
+      return { ok: false, motivo: `Máximo de 50 concursos por rodada (informados: ${nums.length}).`, concursos: [], display: '' };
+    }
+    const concursos = nums.map(n => String(n));
+    const ehContiguo = (nums[nums.length - 1] - nums[0] + 1) === nums.length;
+    const display = concursos.length === 1
+      ? concursos[0]
+      : (ehContiguo ? `${concursos[0]} a ${concursos[concursos.length - 1]}` : concursos.join(', '));
+    return { ok: true, concursos, ehContiguo, display };
+  }
+
+  const ini = parseInt(String(document.getElementById('repConcInicio')?.value || '').replace(/\D/g, ''), 10);
+  const fimRaw = parseInt(String(document.getElementById('repConcFim')?.value || '').replace(/\D/g, ''), 10);
+  if (isNaN(ini) || ini <= 0) {
+    return { ok: false, motivo: 'vazio', concursos: [], display: '' };
+  }
+  if (!isNaN(fimRaw) && fimRaw > 0 && fimRaw < ini) {
+    return { ok: false, motivo: `O concurso final (${fimRaw}) não pode ser menor que o inicial (${ini}).`, concursos: [], display: '' };
+  }
+  const fim = (!isNaN(fimRaw) && fimRaw >= ini) ? fimRaw : ini;
+  if ((fim - ini + 1) > 50) {
+    return { ok: false, motivo: `Intervalo muito grande (${fim - ini + 1} concursos; máximo 50).`, concursos: [], display: '' };
+  }
+  const concursos = [];
+  for (let c = ini; c <= fim; c++) concursos.push(String(c));
+  const display = ini === fim ? String(ini) : `${ini} a ${fim}`;
+  return { ok: true, concursos, ehContiguo: true, display };
+}
+
+function obterItemOrigemRepeticaoSelecionado_() {
+  const selVal = String(document.getElementById('repConcOrigemSelect')?.value || '').trim();
+  return _repConcCatalogo.find(item => item.concurso === selVal) || _repConcCatalogo[0] || null;
+}
+
+async function abrirModalRepetirConcurso(concursoPreSelecionado) {
+  if (!usuarioEhAdminNoBolao()) return;
+
+  _repConcCatalogo = listarConcursosComJogosBolao_();
+  if (_repConcCatalogo.length === 0) {
+    alert('Ainda não existe nenhum concurso com jogos cadastrados neste bolão para repetir.');
+    return;
+  }
+
+  if (!Array.isArray(state.usuarios) || state.usuarios.length === 0) {
+    await recarregarParticipantesCadastro();
+  }
+
+  const bolao = obterBolaoAtivoLocal();
+  const valorBase = typeof obterValorJogoBaseBolao_ === 'function' ? obterValorJogoBaseBolao_(bolao) : 6;
+  const subEl = document.getElementById('repConcModalSub');
+  if (subEl) {
+    subEl.textContent = bolao
+      ? `${bolao.nome} • Base: ${formatBRL(valorBase)} por jogo de 6 dezenas`
+      : `Base: ${formatBRL(valorBase)} por jogo de 6 dezenas`;
+  }
+
+  const sel = document.getElementById('repConcOrigemSelect');
+  if (sel) {
+    sel.innerHTML = _repConcCatalogo.map(item => {
+      const custo1 = typeof calcularCustoListaJogos_ === 'function'
+        ? calcularCustoListaJogos_(item.jogos, valorBase, 1)
+        : { valorPorConcurso: 0 };
+      const tagVal = valorBase > 0 ? ` • ${formatBRL(custo1.valorPorConcurso)}/conc.` : '';
+      return `<option value="${escapeHtml(item.concurso)}">Concurso ${escapeHtml(item.concurso)} — ${item.jogos.length} jogo(s)${escapeHtml(tagVal)}</option>`;
+    }).join('');
+
+    const alvoPre = String(concursoPreSelecionado || '').replace(/\D/g, '');
+    if (alvoPre && _repConcCatalogo.some(i => i.concurso === alvoPre)) {
+      sel.value = alvoPre;
+    } else {
+      sel.value = _repConcCatalogo[0].concurso;
+    }
+  }
+
+  // Sugere automaticamente o próximo concurso após o maior concurso já cadastrado no bolão
+  const maiorConc = _repConcCatalogo[0] ? _repConcCatalogo[0].num : 0;
+  const proximoConc = maiorConc > 0 ? String(maiorConc + 1) : '';
+  const hoje = typeof hojeISO_ === 'function' ? hojeISO_() : '';
+
+  const inpIni = document.getElementById('repConcInicio');
+  const inpFim = document.getElementById('repConcFim');
+  const inpAv = document.getElementById('repConcAvulsos');
+  const inpDt = document.getElementById('repConcDataBilhete');
+  const inpDtAv = document.getElementById('repConcDataBilheteAvulso');
+  const fb = document.getElementById('repConcFeedback');
+
+  if (inpIni) inpIni.value = proximoConc;
+  if (inpFim) inpFim.value = proximoConc;
+  if (inpAv) inpAv.value = proximoConc;
+  if (inpDt) inpDt.value = hoje;
+  if (inpDtAv) inpDtAv.value = hoje;
+  if (fb) fb.innerHTML = '';
+
+  _repConcValorManual = false;
+  trocarModoRepetirConcurso('intervalo');
+  aoTrocarOrigemRepetirConcurso();
+
+  document.getElementById('repetirConcursoModal')?.classList.remove('hidden');
+}
+
+function fecharModalRepetirConcurso() {
+  document.getElementById('repetirConcursoModal')?.classList.add('hidden');
+}
+
+function trocarModoRepetirConcurso(modo) {
+  _repConcModoAtual = modo === 'avulsos' ? 'avulsos' : 'intervalo';
+  const ehAv = _repConcModoAtual === 'avulsos';
+  document.getElementById('btnRepModoIntervalo')?.classList.toggle('active', !ehAv);
+  document.getElementById('btnRepModoAvulsos')?.classList.toggle('active', ehAv);
+  document.getElementById('blocoRepModoIntervalo')?.classList.toggle('hidden', ehAv);
+  document.getElementById('blocoRepModoAvulsos')?.classList.toggle('hidden', !ehAv);
+  recalcularModalRepetirConcurso(false);
+}
+
+function aoTrocarOrigemRepetirConcurso() {
+  const item = obterItemOrigemRepeticaoSelecionado_();
+  const prevEl = document.getElementById('repConcJogosPreview');
+  const resEl = document.getElementById('repConcJogosResumo');
+  const bolao = obterBolaoAtivoLocal();
+  const valorBase = typeof obterValorJogoBaseBolao_ === 'function' ? obterValorJogoBaseBolao_(bolao) : 6;
+
+  if (!item) {
+    if (prevEl) prevEl.innerHTML = '<div class="muted">Nenhum jogo encontrado.</div>';
+    if (resEl) resEl.innerHTML = '';
+    return;
+  }
+
+  const custo1 = typeof calcularCustoListaJogos_ === 'function'
+    ? calcularCustoListaJogos_(item.jogos, valorBase, 1)
+    : { totalJogos: item.jogos.length, totalApostasSimples: item.jogos.length, valorPorConcurso: 0 };
+
+  if (resEl) {
+    resEl.innerHTML = `<strong>${custo1.totalJogos} jogo(s)</strong> do Concurso <strong>${escapeHtml(item.concurso)}</strong> (${custo1.totalApostasSimples} aposta${custo1.totalApostasSimples > 1 ? 's' : ''} simples` +
+      (valorBase > 0 ? ` • <strong>${formatBRL(custo1.valorPorConcurso)}</strong> por concurso` : '') + ')';
+  }
+
+  if (prevEl) {
+    prevEl.innerHTML = item.jogos.map((j, idx) => {
+      const comb = typeof calcularCombinacoesMega_ === 'function' ? calcularCombinacoesMega_(j.length) : 1;
+      const precoJogo = valorBase > 0 ? formatBRL(comb * valorBase) : `${j.length} dez.`;
+      return `
+        <div class="rep-jogo-mini">
+          <span class="muted" style="font-weight:700;">#${idx + 1}</span>
+          <span class="rep-jogo-nums" style="flex:1;">${escapeHtml(j.join(' '))}</span>
+          <span class="muted" style="font-size:0.74rem;">${j.length}d${valorBase > 0 ? ` • ${precoJogo}` : ''}</span>
+        </div>
+      `;
+    }).join('');
+  }
+
+  _repConcValorManual = false;
+  recalcularModalRepetirConcurso(true);
+}
+
+function aoDigitarValorManualRepetirConcurso() {
+  _repConcValorManual = true;
+  recalcularModalRepetirConcurso(false);
+}
+
+function recalcularValorAutoRepetirConcurso() {
+  _repConcValorManual = false;
+  recalcularModalRepetirConcurso(true);
+}
+
+function recalcularModalRepetirConcurso(forcarRecalculoValor) {
+  const item = obterItemOrigemRepeticaoSelecionado_();
+  const alvoConc = obterConcursosAlvoRepeticao_();
+  const bolao = obterBolaoAtivoLocal();
+  const ehComemFixo = typeof bolaoEhComemorativoFixo_ === 'function' && bolaoEhComemorativoFixo_(bolao);
+  const valorCotaFixa = ehComemFixo ? obterValorCotaFixaBolao_(bolao) : 0;
+  const valorBase = typeof obterValorJogoBaseBolao_ === 'function' ? obterValorJogoBaseBolao_(bolao) : 6;
+
+  const infoConcEl = document.getElementById('repConcIntervaloInfo');
+  const calcEl = document.getElementById('repConcCalcInfo');
+  const valInp = document.getElementById('repConcValorTotal');
+  const totalEl = document.getElementById('repPrevTotalCotas');
+  const statusEl = document.getElementById('repPrevStatusCotas');
+  const intEl = document.getElementById('repPrevValorInteira');
+  const meiaEl = document.getElementById('repPrevValorMeia');
+  const hintEl = document.getElementById('repConcHint');
+  const btn = document.getElementById('btnConfirmarRepetirConcurso');
+
+  const qtdConc = alvoConc.ok ? alvoConc.concursos.length : 1;
+
+  if (infoConcEl) {
+    if (alvoConc.ok) {
+      infoConcEl.innerHTML = `<span style="color:#34d399;">✓ Valerá para <strong>${qtdConc} concurso${qtdConc > 1 ? 's' : ''}</strong>: ${escapeHtml(alvoConc.display)}</span>`;
+    } else if (alvoConc.motivo === 'vazio') {
+      infoConcEl.innerHTML = '<span style="color:#fbbf24;">Informe para quais concursos os jogos devem valer.</span>';
+    } else {
+      infoConcEl.innerHTML = `<span style="color:#f87171;">⚠️ ${escapeHtml(alvoConc.motivo)}</span>`;
+    }
+  }
+
+  const custo = (item && typeof calcularCustoListaJogos_ === 'function')
+    ? calcularCustoListaJogos_(item.jogos, valorBase, qtdConc)
+    : { totalJogos: 0, totalApostasSimples: 0, valorPorConcurso: 0, valorTotal: 0 };
+
+  if (valInp && (forcarRecalculoValor || !_repConcValorManual) && custo.valorTotal > 0) {
+    valInp.value = custo.valorTotal.toFixed(2).replace('.', ',');
+  }
+
+  if (calcEl) {
+    if (valorBase > 0 && custo.totalJogos > 0) {
+      calcEl.innerHTML = `${custo.totalJogos} jogo(s) (${custo.totalApostasSimples} aposta${custo.totalApostasSimples > 1 ? 's' : ''} × ${formatBRL(valorBase)}) × ${qtdConc} concurso${qtdConc > 1 ? 's' : ''} = <strong style="color:#34d399;">${formatBRL(custo.valorTotal)}</strong>` +
+        (_repConcValorManual ? ' <span style="color:#fbbf24;">(valor editado manualmente)</span>' : '');
+    } else {
+      calcEl.innerHTML = 'Informe o valor total da rodada.';
+    }
+  }
+
+  const participantes = obterParticipantesPadraoBolao_();
+  const totalCotas = Number(participantes.reduce((acc, p) => acc + p.fracao_cota, 0).toFixed(2));
+  const ehInteiro = totalCotas > 0 && (Math.round(totalCotas * 100) % 100 === 0);
+  const valorTotal = parseNumeroBR(valInp ? valInp.value : 0);
+
+  if (totalEl) totalEl.textContent = totalCotas.toString().replace('.', ',');
+
+  let motivoBloq = '';
+  if (!item || item.jogos.length === 0) {
+    motivoBloq = 'Selecione um concurso de origem com jogos válidos.';
+  } else if (!alvoConc.ok) {
+    motivoBloq = alvoConc.motivo === 'vazio' ? 'Informe os concursos de destino.' : alvoConc.motivo;
+  } else if (valorTotal <= 0) {
+    motivoBloq = 'Informe um valor total maior que R$ 0,00.';
+  } else if (!ehComemFixo && totalCotas === 0) {
+    motivoBloq = 'Configure a cota padrão dos membros em Admin → Bolões → Membros.';
+  } else if (!ehComemFixo && !ehInteiro) {
+    motivoBloq = 'A soma das cotas do bolão está fracionada. Ajuste em Admin → Bolões → Membros.';
+  }
+
+  if (statusEl) {
+    if (!motivoBloq) {
+      statusEl.className = 'badge badge-green';
+      statusEl.textContent = ehComemFixo ? 'Cota Fixa ✓' : 'OK ✓';
+    } else {
+      statusEl.className = 'badge badge-amber';
+      statusEl.textContent = 'Ajuste';
+    }
+  }
+
+  if (hintEl) {
+    hintEl.innerHTML = motivoBloq ? `<span style="color:#fbbf24;">💡 ${escapeHtml(motivoBloq)}</span>` : '';
+  }
+
+  const valorCota = ehComemFixo
+    ? valorCotaFixa
+    : (ehInteiro && valorTotal > 0 ? valorTotal / totalCotas : 0);
+  if (intEl) intEl.textContent = formatBRL(valorCota);
+  if (meiaEl) meiaEl.textContent = formatBRL(valorCota / 2);
+
+  if (btn) btn.disabled = Boolean(motivoBloq);
+}
+
+function enviarRepeticaoParaFormulario() {
+  const item = obterItemOrigemRepeticaoSelecionado_();
+  if (!item || item.jogos.length === 0) return;
+
+  const alvoConc = obterConcursosAlvoRepeticao_();
+  const dataIso = _repConcModoAtual === 'avulsos'
+    ? String(document.getElementById('repConcDataBilheteAvulso')?.value || '').trim()
+    : String(document.getElementById('repConcDataBilhete')?.value || '').trim();
+  const valStr = String(document.getElementById('repConcValorTotal')?.value || '').trim();
+
+  fecharModalRepetirConcurso();
+
+  const card = document.getElementById('cardAdminRodada');
+  if (card) card.classList.remove('hidden');
+
+  if (alvoConc.ok && alvoConc.concursos.length > 0) {
+    const inpIni = document.getElementById('rodadaConcurso');
+    const inpFim = document.getElementById('rodadaConcursoFim');
+    if (inpIni) inpIni.value = alvoConc.concursos[0];
+    if (inpFim) inpFim.value = alvoConc.concursos[alvoConc.concursos.length - 1];
+  }
+  const inpDt = document.getElementById('rodadaDataBilhete');
+  if (inpDt && dataIso) inpDt.value = dataIso;
+
+  importarJogosNoBuilder('novo', item.jogos, true);
+
+  const inpVal = document.getElementById('rodadaValorTotal');
+  if (inpVal && valStr) {
+    inpVal.value = valStr;
+    state.valorRodadaEditadoManualmente = _repConcValorManual;
+  }
+
+  renderAdminFormRodada();
+  if (typeof atualizarPreviewIntervaloConcursos === 'function') {
+    atualizarPreviewIntervaloConcursos();
+  }
+  recalcularPreviewRodada();
+
+  if (card) {
+    setTimeout(() => card.scrollIntoView({ behavior: 'smooth', block: 'start' }), 40);
+  }
+}
+
+async function confirmarRepetirConcurso() {
+  const item = obterItemOrigemRepeticaoSelecionado_();
+  const alvoConc = obterConcursosAlvoRepeticao_();
+  const valorTotal = parseNumeroBR(document.getElementById('repConcValorTotal')?.value);
+  const dataIso = _repConcModoAtual === 'avulsos'
+    ? String(document.getElementById('repConcDataBilheteAvulso')?.value || '').trim()
+    : String(document.getElementById('repConcDataBilhete')?.value || '').trim();
+  const dataBilhete = typeof dataISOParaBR_ === 'function' ? dataISOParaBR_(dataIso) : dataIso;
+
+  if (!item || item.jogos.length === 0) {
+    showMsg('repConcFeedback', 'Nenhum jogo selecionado para repetir.', 'err');
+    return;
+  }
+  if (!alvoConc.ok || alvoConc.concursos.length === 0) {
+    showMsg('repConcFeedback', alvoConc.motivo || 'Informe os concursos de destino.', 'err');
+    return;
+  }
+  if (valorTotal <= 0) {
+    showMsg('repConcFeedback', 'Informe um valor total maior que R$ 0,00.', 'err');
+    return;
+  }
+
+  const participantes = obterParticipantesPadraoBolao_();
+  const ehComemFixo = typeof bolaoEhComemorativoFixo_ === 'function' && bolaoEhComemorativoFixo_();
+  if (!ehComemFixo && participantes.length === 0) {
+    showMsg('repConcFeedback', 'Configure as cotas dos membros em Admin → Bolões → Membros.', 'err');
+    return;
+  }
+
+  const btn = document.getElementById('btnConfirmarRepetirConcurso');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Salvando...';
+  }
+  showMsg('repConcFeedback', '⏳ Criando rodada com os jogos repetidos...', 'warn');
+
+  try {
+    const res = await apiPost({
+      action: 'criarRodada',
+      adminId: state.user.id_usuario,
+      descricao: alvoConc.display,
+      valorTotal,
+      concurso: alvoConc.concursos[0],
+      concurso_inicio: alvoConc.concursos[0],
+      concurso_fim: alvoConc.concursos[alvoConc.concursos.length - 1],
+      concursos: alvoConc.concursos,
+      data_bilhete: dataBilhete,
+      jogos: item.jogos,
+      participantes,
+      agrupar_mesmo_intervalo: true
+    });
+
+    if (!res || !res.success) {
+      throw new Error((res && res.message) || 'Erro ao salvar jogos repetidos.');
+    }
+
+    fecharModalRepetirConcurso();
+    await carregarDashboard({ forcarNova: true });
+    alert(res.message || `Jogos do concurso ${item.concurso} repetidos para ${alvoConc.display} com sucesso!`);
+  } catch (err) {
+    showMsg('repConcFeedback', `❌ ${escapeHtml(err && err.message ? err.message : String(err))}`, 'err');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '🔁 Repetir e Salvar';
+    }
+    recalcularModalRepetirConcurso(false);
   }
 }

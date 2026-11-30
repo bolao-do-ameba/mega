@@ -458,6 +458,256 @@ function renderMeusCreditos() {
   }).join('');
 }
 
+
+// =========================================================================
+// HISTÓRICO DE DEPÓSITOS — VISUALIZAR, EDITAR E APAGAR (USUÁRIO / ADMIN)
+// =========================================================================
+function formatarLogAlteracoesDepositoHtml_(logLista) {
+  const lista = Array.isArray(logLista) ? logLista : [];
+  if (lista.length <= 1) return '';
+
+  const linhas = lista.map(ev => {
+    const acao = String(ev.acao || '').toUpperCase();
+    const dt = escapeHtml(ev.data || '-');
+    const por = escapeHtml(ev.por || 'Usuário');
+    if (acao === 'CRIADO') {
+      return `<li><strong>Criado</strong> em ${dt} por ${por} — ${formatBRL(ev.valor || 0)}</li>`;
+    }
+    if (acao === 'EDITADO') {
+      const altValor = ev.valor_anterior !== undefined
+        ? `de ${formatBRL(ev.valor_anterior)} para <strong>${formatBRL(ev.valor_novo)}</strong>`
+        : `para <strong>${formatBRL(ev.valor_novo || 0)}</strong>`;
+      return `<li><strong>Corrigido</strong> em ${dt} por ${por} — ${altValor}</li>`;
+    }
+    if (acao === 'EXCLUIDO') {
+      return `<li><strong>Apagado</strong> em ${dt} por ${por} — valor estornado: ${formatBRL(ev.valor_anterior || 0)}</li>`;
+    }
+    return `<li>${escapeHtml(acao)} em ${dt} por ${por}</li>`;
+  }).join('');
+
+  return `
+    <details class="deposito-audit-details">
+      <summary>Histórico de alterações (${lista.length})</summary>
+      <ul class="deposito-audit-list">${linhas}</ul>
+    </details>
+  `;
+}
+
+function montarCardDepositoItemHtml_(dep, mostrarNomeDono) {
+  const status = String(dep.status || 'ATIVO').toUpperCase();
+  const ehExcluido = status === 'EXCLUIDO';
+  const ehEditado = status === 'EDITADO';
+  const meuUid = String((state.user && state.user.id_usuario) || '').trim();
+  const podeAlterar = !ehExcluido && (
+    String(dep.id_usuario || '').trim() === meuUid ||
+    (typeof usuarioEhAdminNoBolao === 'function' && usuarioEhAdminNoBolao())
+  );
+
+  const metodoRaw = String(dep.metodo || 'MANUAL_USUARIO').toUpperCase();
+  const metodoLabel = metodoRaw === 'OCR'
+    ? 'Comprovante'
+    : (metodoRaw === 'MANUAL_ADMIN' ? 'Baixa Admin' : 'Manual');
+
+  const statusBadge = ehExcluido
+    ? `<span class="badge badge-red">APAGADO</span>`
+    : (ehEditado ? `<span class="badge badge-amber">EDITADO</span>` : `<span class="badge badge-green">ATIVO</span>`);
+
+  const link = String(dep.link_comprovante || '').trim();
+  const docHtml = link
+    ? `<a href="${link}" target="_blank" rel="noopener noreferrer" title="Ver comprovante" class="doc-link">📄</a>`
+    : '';
+
+  const idEsc = escapeHtml(dep.id_deposito);
+  const botoesAcao = podeAlterar
+    ? `
+      <button type="button" class="btn-secondary icon-action-btn" title="Corrigir depósito" onclick="abrirModalEditarDeposito('${idEsc}')">✏️</button>
+      <button type="button" class="btn-danger icon-action-btn" title="Apagar depósito" onclick="apagarDepositoUsuario('${idEsc}')">🗑️</button>
+    `
+    : '';
+
+  const obsTxt = String(dep.observacao || '').trim();
+  const tituloTopo = mostrarNomeDono
+    ? `<strong>${escapeHtml(dep.nome_usuario || dep.id_usuario || 'Participante')}</strong>`
+    : `<span class="deposito-valor ${ehExcluido ? 'is-deleted' : ''}">${formatBRL(dep.valor)}</span>`;
+
+  const linhaValorSecundaria = mostrarNomeDono
+    ? `<div class="deposito-valor ${ehExcluido ? 'is-deleted' : ''}" style="margin-top:2px;">${formatBRL(dep.valor)}</div>`
+    : '';
+
+  const infoAtualizacao = (ehEditado || ehExcluido) && dep.atualizado_em
+    ? `<div class="deposito-meta">${ehExcluido ? 'Apagado' : 'Editado'} em ${escapeHtml(dep.atualizado_em)}${dep.editado_por ? ` por ${escapeHtml(dep.editado_por)}` : ''}</div>`
+    : '';
+
+  return `
+    <div class="deposito-item ${ehExcluido ? 'is-deleted' : ''}">
+      <div class="deposito-item-top">
+        <div style="min-width:0; flex:1;">
+          ${tituloTopo}
+          ${linhaValorSecundaria}
+          <div class="deposito-meta">
+            ${escapeHtml(dep.data_deposito || dep.criado_em || '-')} • ${escapeHtml(metodoLabel)}${obsTxt ? ` • ${escapeHtml(obsTxt)}` : ''}
+          </div>
+          ${infoAtualizacao}
+        </div>
+        <div class="deposito-actions-row">
+          ${docHtml}
+          ${statusBadge}
+          ${botoesAcao}
+        </div>
+      </div>
+      ${formatarLogAlteracoesDepositoHtml_(dep.log_alteracoes)}
+    </div>
+  `;
+}
+
+function trocarFiltroMeusDepositos(filtro, btnEl) {
+  state.filtroMeusDepositos = filtro === 'ativos' ? 'ativos' : 'todos';
+  document.querySelectorAll('#boxMeusDepositos .pill-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.filtro === state.filtroMeusDepositos);
+  });
+  if (btnEl) btnEl.classList.add('active');
+  renderMeusDepositos();
+}
+
+function trocarFiltroResumoDepositos(filtro, btnEl) {
+  state.filtroResumoDepositos = filtro === 'ativos' ? 'ativos' : 'todos';
+  document.querySelectorAll('#cardResumoDepositos .pill-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.filtro === state.filtroResumoDepositos);
+  });
+  if (btnEl) btnEl.classList.add('active');
+  renderResumoMensal();
+}
+
+function renderMeusDepositos() {
+  const card = document.getElementById('boxMeusDepositos');
+  const listaEl = document.getElementById('listaMeusDepositos');
+  if (!state.user || !card || !listaEl) return;
+
+  const meuUid = String(state.user.id_usuario || '').trim();
+  const meusTodos = (Array.isArray(state.historicoDepositos) ? state.historicoDepositos : []).filter(d =>
+    String(d.id_usuario || '').trim() === meuUid
+  );
+
+  if (meusTodos.length === 0) {
+    card.classList.add('hidden');
+    listaEl.innerHTML = '';
+    return;
+  }
+
+  card.classList.remove('hidden');
+  const filtrados = state.filtroMeusDepositos === 'ativos'
+    ? meusTodos.filter(d => String(d.status || 'ATIVO').toUpperCase() !== 'EXCLUIDO')
+    : meusTodos;
+
+  if (filtrados.length === 0) {
+    listaEl.innerHTML = '<div class="muted">Nenhum depósito ativo neste filtro. Troque para <strong>Todos</strong> para ver os registros apagados.</div>';
+    return;
+  }
+
+  listaEl.innerHTML = filtrados.map(d => montarCardDepositoItemHtml_(d, false)).join('');
+}
+
+function abrirModalEditarDeposito(idDeposito) {
+  const dep = (Array.isArray(state.historicoDepositos) ? state.historicoDepositos : []).find(
+    d => String(d.id_deposito || '').trim() === String(idDeposito || '').trim()
+  );
+  if (!dep) return;
+
+  const idEl = document.getElementById('editDepId');
+  const resEl = document.getElementById('editDepResumo');
+  const valEl = document.getElementById('editDepValor');
+  const dtEl = document.getElementById('editDepData');
+  const obsEl = document.getElementById('editDepObs');
+  const fbEl = document.getElementById('editDepFeedback');
+
+  if (idEl) idEl.value = dep.id_deposito;
+  if (resEl) {
+    resEl.textContent = `${dep.nome_usuario || 'Participante'} • Valor atual: ${formatBRL(dep.valor)}`;
+  }
+  if (valEl) valEl.value = Number(dep.valor || 0).toFixed(2).replace('.', ',');
+  if (dtEl) {
+    dtEl.value = typeof dataBRParaISO_ === 'function' ? dataBRParaISO_(dep.data_deposito) : '';
+  }
+  if (obsEl) obsEl.value = dep.observacao || '';
+  if (fbEl) fbEl.innerHTML = '';
+
+  document.getElementById('editarDepositoModal')?.classList.remove('hidden');
+}
+
+function fecharModalEditarDeposito() {
+  document.getElementById('editarDepositoModal')?.classList.add('hidden');
+}
+
+async function salvarEdicaoDepositoUsuario() {
+  const idDep = String(document.getElementById('editDepId')?.value || '').trim();
+  const valor = parseValorMembro_(document.getElementById('editDepValor')?.value);
+  const dataIso = String(document.getElementById('editDepData')?.value || '').trim();
+  const dataBR = typeof dataISOParaBR_ === 'function' ? dataISOParaBR_(dataIso) : dataIso;
+  const observacao = String(document.getElementById('editDepObs')?.value || '').trim();
+
+  if (!idDep) return;
+  if (valor <= 0) {
+    showMsg('editDepFeedback', 'Informe um valor maior que R$ 0,00.', 'err');
+    return;
+  }
+
+  const btn = document.getElementById('btnSalvarEdicaoDep');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Salvando...';
+  }
+  showMsg('editDepFeedback', '⏳ Salvando correção e recalculando saldo...', 'warn');
+
+  try {
+    const res = await apiPost({
+      action: 'editarDepositoUsuario',
+      bolao_id: state.bolaoId,
+      id_deposito: idDep,
+      valor,
+      data_deposito: dataBR,
+      observacao
+    });
+    if (!res || !res.success) {
+      throw new Error((res && res.message) || 'Não foi possível corrigir o depósito.');
+    }
+    fecharModalEditarDeposito();
+    await carregarDashboard({ forcarNova: true });
+    alert(res.message || 'Depósito corrigido com sucesso!');
+  } catch (err) {
+    showMsg('editDepFeedback', `❌ ${escapeHtml(err && err.message ? err.message : String(err))}`, 'err');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Salvar Correção';
+    }
+  }
+}
+
+async function apagarDepositoUsuario(idDeposito) {
+  const dep = (Array.isArray(state.historicoDepositos) ? state.historicoDepositos : []).find(
+    d => String(d.id_deposito || '').trim() === String(idDeposito || '').trim()
+  );
+  if (!dep) return;
+
+  const msgConf = `Apagar o depósito de ${formatBRL(dep.valor)} (${dep.data_deposito || '-'})?\n\nO saldo de pendências e créditos será recalculado automaticamente e o registro ficará guardado no histórico como APAGADO.`;
+  if (!confirm(msgConf)) return;
+
+  try {
+    const res = await apiPost({
+      action: 'excluirDepositoUsuario',
+      bolao_id: state.bolaoId,
+      id_deposito: dep.id_deposito
+    });
+    if (!res || !res.success) {
+      throw new Error((res && res.message) || 'Não foi possível apagar o depósito.');
+    }
+    await carregarDashboard({ forcarNova: true });
+    alert(res.message || 'Depósito apagado e saldo recalculado!');
+  } catch (err) {
+    alert('Erro ao apagar depósito: ' + (err && err.message ? err.message : String(err)));
+  }
+}
+
 function irParaPagarParticipacao(idParticipacao) {
   trocarAba('tabPagar');
   setTimeout(() => abrirLeitor(idParticipacao), 80);
@@ -543,6 +793,9 @@ function renderJogosPorConcurso() {
   });
 
   const listaGrupos = Object.values(grupos);
+  const temConcursoRepetivel = listaGrupos.some(g => g.concurso !== '__SEM_CONCURSO__' && g.itens.length > 0);
+  document.getElementById('btnAbrirRepetirConcurso')?.classList.toggle('hidden', !(isAdmin && temConcursoRepetivel));
+
   if (listaGrupos.length === 0) {
     container.innerHTML = `<p class="muted">Nenhum jogo cadastrado.</p>`;
     return;
@@ -595,7 +848,10 @@ function renderJogosPorConcurso() {
 
     const tituloConcurso = ehValido ? `Concurso ${g.concurso}` : 'Sem concurso';
     const btnEditResConc = (isAdmin && ehValido)
-      ? `<button type="button" class="btn-secondary icon-action-btn" onclick="abrirModalEditarResultado('${escapeHtml(g.concurso)}')">${resultado ? '✏️ Editar resultado' : '➕ Lançar resultado'}</button>`
+      ? `<div class="toolbar-inline" style="gap:6px;">
+          <button type="button" class="btn-primary icon-action-btn" title="Repetir todos os jogos deste concurso em outros concursos" onclick="abrirModalRepetirConcurso('${escapeHtml(g.concurso)}')">🔁 Repetir jogos</button>
+          <button type="button" class="btn-secondary icon-action-btn" onclick="abrirModalEditarResultado('${escapeHtml(g.concurso)}')">${resultado ? '✏️ Editar resultado' : '➕ Lançar resultado'}</button>
+        </div>`
       : '';
 
     const subResultado = resultado
@@ -1062,70 +1318,53 @@ function renderResumoDepositos_(geralDepositado, geralCreditoDisp) {
   const listaEl = document.getElementById('listaResumoDepositos');
   if (!card || !listaEl) return;
 
-  const itens = [];
-
-  // 1. Créditos / depósitos antecipados de todos os membros do bolão
-  (Array.isArray(state.creditos) ? state.creditos : []).forEach(c => {
-    const orig = parseValorMembro_(c.valor_original);
-    const disp = parseValorMembro_(c.valor_disponivel);
-    if (orig <= 0) return;
-    const metodo = String(c.metodo || 'MANUAL_USUARIO').toUpperCase();
-    const origemLabel = metodo === 'OCR' ? 'Comprovante' : 'Manual';
-    const statusBadge = disp > 0
-      ? `<span class="badge badge-green">Créd. ${formatBRL(disp)}</span>`
-      : `<span class="badge badge-blue">Usado</span>`;
-    const link = String(c.link_comprovante || '').trim();
-    const docHtml = link
-      ? `<a href="${link}" target="_blank" rel="noopener noreferrer" title="Ver comprovante" class="doc-link">📄</a>`
-      : '';
-    const obs = String(c.observacao || '').trim();
-
-    itens.push({
-      tipo: 'CREDITO',
-      nome: c.nome_usuario || c.id_usuario || 'Participante',
-      valor: orig,
-      data: c.data_hora || '-',
-      subtitulo: obs || `Depósito / Crédito (${origemLabel})`,
-      badge: statusBadge,
-      docHtml
-    });
-  });
-
-  // 2. Pagamentos registrados diretamente nas participações
-  (Array.isArray(state.participacoes) ? state.participacoes : []).forEach(p => {
-    const pago = parseValorMembro_(p.valor_pago);
-    if (pago <= 0) return;
-    const rodada = (state.rodadas || []).find(r => String(r.id_rodada) === String(p.id_rodada));
-    const tituloRodada = rodada
-      ? (typeof obterTituloPadraoRodada_ === 'function' ? obterTituloPadraoRodada_(rodada) : rodada.descricao)
-      : (String(p.id_rodada || '').startsWith('COTA_FIXA_')
-          ? `Cota Fixa (${String(p.fracao_cota || 1).replace('.', ',')} cota${Number(p.fracao_cota) === 1 ? '' : 's'})`
-          : p.id_rodada);
-    const links = Array.isArray(p.links_comprovantes) ? p.links_comprovantes : [];
-    const docHtml = links
-      .map(url => `<a href="${url}" target="_blank" rel="noopener noreferrer" title="Ver comprovante" class="doc-link">📄</a>`)
-      .join('');
-    const saldo = Math.max(0, Number((parseValorMembro_(p.valor_devido) - pago).toFixed(2)));
-    const statusBadge = saldo <= 0
-      ? `<span class="badge badge-green">Pago</span>`
-      : `<span class="badge badge-amber">Parcial</span>`;
-
-    itens.push({
-      tipo: 'PAGAMENTO',
-      nome: p.nome_usuario || p.id_usuario || 'Participante',
-      valor: pago,
-      data: p.data_pagamento || (rodada ? (rodada.data_bilhete || rodada.data_criacao) : '-'),
-      subtitulo: `Pagamento • Rodada ${tituloRodada}`,
-      badge: statusBadge,
-      docHtml
-    });
-  });
-
   if (badge) {
     badge.textContent = geralCreditoDisp > 0
       ? `${formatBRL(geralDepositado)} • Créd. ${formatBRL(geralCreditoDisp)}`
       : formatBRL(geralDepositado);
   }
+
+  const historico = Array.isArray(state.historicoDepositos) ? state.historicoDepositos : [];
+
+  if (historico.length > 0) {
+    card.classList.remove('hidden');
+    const filtrados = state.filtroResumoDepositos === 'ativos'
+      ? historico.filter(d => String(d.status || 'ATIVO').toUpperCase() !== 'EXCLUIDO')
+      : historico;
+
+    if (filtrados.length === 0) {
+      listaEl.innerHTML = '<div class="muted">Nenhum depósito ativo neste filtro. Troque para <strong>Todos</strong> para ver o histórico completo.</div>';
+      return;
+    }
+
+    listaEl.innerHTML = `<div style="max-height:420px; overflow-y:auto;">` +
+      filtrados.map(d => montarCardDepositoItemHtml_(d, true)).join('') +
+      `</div>`;
+    return;
+  }
+
+  // Fallback caso o GAS ainda esteja na versão anterior sem historicoDepositos
+  const itens = [];
+  (Array.isArray(state.creditos) ? state.creditos : []).forEach(c => {
+    const orig = parseValorMembro_(c.valor_original);
+    const disp = parseValorMembro_(c.valor_disponivel);
+    if (orig <= 0) return;
+    const link = String(c.link_comprovante || '').trim();
+    const docHtml = link ? `<a href="${link}" target="_blank" rel="noopener noreferrer" title="Ver comprovante" class="doc-link">📄</a>` : '';
+    itens.push(`
+      <div class="list-item row-between">
+        <div>
+          <strong>${escapeHtml(c.nome_usuario || c.id_usuario || 'Participante')}</strong>
+          <div style="color:#34d399; font-weight:700; margin-top:2px;">${formatBRL(orig)}</div>
+          <div class="muted">${escapeHtml(c.observacao || 'Crédito antecipado')} • ${escapeHtml(c.data_hora || '-')}</div>
+        </div>
+        <div class="toolbar-inline" style="gap:6px;">
+          ${docHtml}
+          <span class="badge ${disp > 0 ? 'badge-green' : 'badge-blue'}">${disp > 0 ? 'Créd. ' + formatBRL(disp) : 'Usado'}</span>
+        </div>
+      </div>
+    `);
+  });
 
   if (itens.length === 0) {
     card.classList.add('hidden');
@@ -1134,19 +1373,7 @@ function renderResumoDepositos_(geralDepositado, geralCreditoDisp) {
   }
 
   card.classList.remove('hidden');
-  listaEl.innerHTML = `<div style="max-height:340px; overflow-y:auto;">` + itens.map(item => `
-    <div class="list-item row-between">
-      <div style="min-width:0; flex:1;">
-        <strong>${escapeHtml(item.nome)}</strong>
-        <span class="pivot-deposito-val" style="margin-left:6px;">${formatBRL(item.valor)}</span>
-        <div class="muted">${escapeHtml(item.subtitulo)} • ${escapeHtml(item.data)}</div>
-      </div>
-      <div class="toolbar-inline" style="gap:6px;">
-        ${item.docHtml}
-        ${item.badge}
-      </div>
-    </div>
-  `).join('') + `</div>`;
+  listaEl.innerHTML = `<div style="max-height:340px; overflow-y:auto;">` + itens.join('') + `</div>`;
 }
 
 function renderResumoMensal() {

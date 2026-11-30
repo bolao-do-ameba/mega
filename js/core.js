@@ -20,6 +20,10 @@ let state = {
   rankingHistorico: [],
   creditos: [],
   comprovantes: [],
+  historicoDepositos: [],
+  onesignalOrigemChave: '',
+  filtroMeusDepositos: 'todos',
+  filtroResumoDepositos: 'todos',
   meuCreditoDisponivel: 0,
   ocrPixPendente: null,
   modoLeitorPag: 'ocr',
@@ -112,7 +116,7 @@ const INFO_MODAL_CONTENT = {
   },
   jogos_rodadas: {
     titulo: '🎟️ Rodadas & Concursos',
-    html: '<p><strong>Rodada</strong> é cada conjunto de jogos apostados para um ou mais concursos.</p><p style="margin-top:8px;">Use os filtros no topo para visualizar os jogos agrupados <strong>Por Concurso</strong>, <strong>Por Rodada</strong> ou <strong>Tudo</strong>. Administradores podem lançar novas rodadas pelo botão <strong>＋ Nova Rodada</strong>.</p>'
+    html: '<p><strong>Rodada</strong> é cada conjunto de jogos apostados para um ou mais concursos.</p><p style="margin-top:8px;">Use os filtros no topo para visualizar os jogos agrupados <strong>Por Concurso</strong>, <strong>Por Rodada</strong> ou <strong>Tudo</strong>. Administradores podem lançar novas rodadas em <strong>＋ Nova Rodada</strong> ou copiar todos os jogos de qualquer concurso anterior em <strong>🔁 Repetir Concurso</strong>.</p>'
   },
   jogos: {
     titulo: '🎟️ Concursos',
@@ -160,11 +164,19 @@ const INFO_MODAL_CONTENT = {
   },
   admin_boloes: {
     titulo: '🛠️ Gerenciar Bolões',
-    html: '<p>Todos os bolões administrados por você aparecem aqui uma única vez. Clique em qualquer bolão para expandir e gerenciar:</p><ul><li>Nome, tipo, cor do gradiente dos cards, Recebedor, Chave Pix e Pasta Drive;</li><li>Link e código de convite (copiar, WhatsApp, pausar ou gerar novo código);</li><li>Lista de membros daquele bolão (definir <strong>cota padrão</strong>, papel, adicionar ou remover vínculo).</li></ul><p style="margin-top:8px;">Super Admins também podem criar novos bolões pelo botão <strong>＋ Criar bolão</strong> ou arquivar bolões existentes.</p>'
+    html: '<p>Todos os bolões administrados por você aparecem aqui uma única vez. Clique em qualquer bolão para expandir e gerenciar:</p><ul><li>Nome, tipo, <strong>Valor do Jogo (6 dezenas)</strong> nos frequentes (padrão R$ 6,00) ou <strong>Valor da Cota Fixa</strong> nos comemorativos, cor, Recebedor, Chave Pix e Pasta Drive;</li><li>Link e código de convite (copiar, WhatsApp, pausar ou gerar novo código);</li><li>Lista de membros daquele bolão (definir <strong>cota padrão</strong>, papel, adicionar ou remover vínculo).</li></ul><p style="margin-top:8px;">Super Admins também podem criar novos bolões pelo botão <strong>＋ Criar bolão</strong> ou arquivar bolões existentes.</p>'
   },
   convite_tela: {
     titulo: '🍀 Acesso por Convite',
     html: '<p>Informe seu telefone com DDD para identificar se você já tem conta no portal ou criar uma nova. Após solicitar, o administrador precisa aprovar sua entrada.</p>'
+  },
+  historico_depositos: {
+    titulo: '📜 Histórico de Depósitos',
+    html: '<p>Todos os depósitos feitos neste bolão ficam registrados aqui com data, valor, observação e comprovante.</p><p style="margin-top:8px;">Você pode tocar em <strong>✏️ Editar</strong> para corrigir um valor ou data informados errados, ou em <strong>🗑️ Apagar</strong> para estornar o lançamento. Mesmo após editado ou apagado, o histórico completo de alterações fica gravado para transparência do bolão.</p>'
+  },
+  admin_push: {
+    titulo: '🔔 Chave API OneSignal',
+    html: '<p>Se o envio de notificações retornar <strong>HTTP 401</strong>, a chave antiga foi revogada ou expirou no OneSignal.</p><ol style="padding-left:18px; margin-top:8px;"><li>Acesse <strong>onesignal.com</strong> e abra o app do bolão;</li><li>Vá em <strong>Settings → Keys &amp; IDs</strong>;</li><li>Em <strong>App API Keys</strong>, clique em <strong>Add Key</strong>, dê um nome (ex.: <em>GAS Bolao</em>) e copie a chave que começa com <code>os_v2_app_...</code>;</li><li>Cole aqui e toque em <strong>Salvar e Testar Chave</strong>.</li></ol>'
   },
   pendente_tela: {
     titulo: '⏳ Aguardando Aprovação',
@@ -553,10 +565,18 @@ function formatarDescricaoRodadaConcursos_(concursoIni, concursoFim, fallback = 
   return String(fallback || '').trim();
 }
 
+function concursosListaEhContigua_(lista) {
+  if (!Array.isArray(lista) || lista.length <= 1) return true;
+  const nums = lista.map(c => parseInt(String(c).replace(/\D/g, ''), 10)).filter(n => !isNaN(n));
+  if (nums.length !== lista.length) return true;
+  return (nums[nums.length - 1] - nums[0] + 1) === nums.length;
+}
+
 function obterTituloPadraoRodada_(rodada) {
   if (!rodada) return 'Rodada';
   const lista = obterConcursosDaRodadaLocal(rodada);
   if (lista.length > 0) {
+    if (!concursosListaEhContigua_(lista)) return lista.join(', ');
     return `${lista[0]} a ${lista[lista.length - 1]}`;
   }
   return String(rodada.descricao || rodada.id_rodada || 'Rodada').trim();
@@ -566,6 +586,7 @@ function obterChaveAgrupamentoRodada_(rodada) {
   if (!rodada) return '';
   const lista = obterConcursosDaRodadaLocal(rodada);
   if (lista.length > 0) {
+    if (!concursosListaEhContigua_(lista)) return 'av_' + lista.join('_');
     return `${lista[0]}_${lista[lista.length - 1]}`;
   }
   return 'id_' + String(rodada.id_rodada || '');
@@ -742,6 +763,64 @@ function bolaoEhComemorativoFixo_(bolaoObj) {
   return String(b.tipo || '').trim().toUpperCase() === 'COMEMORATIVO' && obterValorCotaFixaBolao_(b) > 0;
 }
 
+function obterValorJogoBaseBolao_(bolaoObj) {
+  const b = bolaoObj || obterBolaoAtivoLocal();
+  if (!b) return 6;
+  const raw = b.valor_jogo_base;
+  let num = 0;
+  if (typeof raw === 'number') {
+    num = isNaN(raw) ? 0 : raw;
+  } else {
+    const s = String(raw || '').trim().replace(/R\$/gi, '').replace(/\s+/g, '');
+    if (s) {
+      num = s.includes(',') ? (parseFloat(s.replace(/\./g, '').replace(',', '.')) || 0) : (parseFloat(s) || 0);
+    }
+  }
+  if (num > 0) return Number(num.toFixed(2));
+  return String(b.tipo || 'FREQUENTE').trim().toUpperCase() === 'FREQUENTE' ? 6 : 0;
+}
+
+function calcularCombinacoesMega_(qtdDezenas) {
+  const n = parseInt(qtdDezenas, 10);
+  if (isNaN(n) || n < 6 || n > 20) return 0;
+  let res = 1;
+  for (let i = 1; i <= 6; i++) {
+    res = (res * (n - 6 + i)) / i;
+  }
+  return Math.round(res);
+}
+
+function calcularCustoListaJogos_(jogosArr, valorJogoBase, qtdConcursos) {
+  const lista = Array.isArray(jogosArr) ? jogosArr : [];
+  const base = Number((Number(valorJogoBase) || 0).toFixed(2));
+  const multConc = Math.max(1, parseInt(qtdConcursos, 10) || 1);
+
+  let totalJogos = 0;
+  let totalApostasSimples = 0;
+  const porQtdDezenas = {};
+
+  lista.forEach(j => {
+    const k = Array.isArray(j) ? j.length : 0;
+    const comb = calcularCombinacoesMega_(k);
+    if (comb <= 0) return;
+    totalJogos += 1;
+    totalApostasSimples += comb;
+    porQtdDezenas[k] = (porQtdDezenas[k] || 0) + 1;
+  });
+
+  const valorPorConcurso = Number((totalApostasSimples * base).toFixed(2));
+  const valorTotal = Number((valorPorConcurso * multConc).toFixed(2));
+  return {
+    totalJogos,
+    totalApostasSimples,
+    valorBase: base,
+    qtdConcursos: multConc,
+    valorPorConcurso,
+    valorTotal,
+    porQtdDezenas
+  };
+}
+
 function obterMinhaSituacaoComemorativo_() {
   const bolao = obterBolaoAtivoLocal();
   if (!bolaoEhComemorativoFixo_(bolao) || !state.user) return null;
@@ -856,9 +935,10 @@ function renderizarCarrosselCompactoBoloes() {
     const isPendente = statusMembro === 'PENDENTE';
     const cor = normalizarHexCor6(b.cor_tema, '#10b981');
     const valorCotaFixaCard = obterValorCotaFixaBolao_(b);
+    const valorJogoCard = obterValorJogoBaseBolao_(b);
     const tipoCardSub = String(b.tipo || 'FREQUENTE').toUpperCase() === 'COMEMORATIVO'
       ? (valorCotaFixaCard > 0 ? `Comemorativo • ${formatBRL(valorCotaFixaCard)}/cota` : 'Comemorativo')
-      : 'Frequente';
+      : (valorJogoCard > 0 ? `Frequente • ${formatBRL(valorJogoCard)}/jogo` : 'Frequente');
     const subTxt = isPendente
       ? 'Pendente'
       : (isAtivo ? (valorCotaFixaCard > 0 ? `Selecionado • ${formatBRL(valorCotaFixaCard)}/cota` : 'Selecionado') : tipoCardSub);
@@ -1027,9 +1107,10 @@ function renderizarCarrosselBoloes() {
     else if (isAtivo) badgeHtml = `<span class="badge badge-green">ATUAL</span>`;
 
     const valorCotaFixaHero = obterValorCotaFixaBolao_(b);
+    const valorJogoHero = obterValorJogoBaseBolao_(b);
     const tipoLabel = String(b.tipo || 'FREQUENTE').toUpperCase() === 'COMEMORATIVO'
       ? (valorCotaFixaHero > 0 ? `Comemorativo • Cota ${formatBRL(valorCotaFixaHero)}` : 'Comemorativo')
-      : 'Frequente';
+      : (valorJogoHero > 0 ? `Frequente • Jogo ${formatBRL(valorJogoHero)}` : 'Frequente');
     const papelLabel = isPendente
       ? 'Aguardando aprovação'
       : (isBloqueado
@@ -1310,6 +1391,7 @@ function limparEstadoTemporarioBolao_() {
   state.rankingHistorico = [];
   state.creditos = [];
   state.comprovantes = [];
+  state.historicoDepositos = [];
   state.meuCreditoDisponivel = 0;
   state.ocrPixPendente = null;
   state.configPix = { NOME_RECEBEDOR: '-', CHAVE_PIX: '-', URL_PORTAL: state.configPix.URL_PORTAL || '' };
@@ -1416,10 +1498,12 @@ function atualizarBadgesEPermissoes() {
   document.getElementById('btnAbrirCadastroJogos')?.classList.toggle('hidden', !isAdmin);
   if (!isAdmin) {
     document.getElementById('cardAdminRodada')?.classList.add('hidden');
+    document.getElementById('btnAbrirRepetirConcurso')?.classList.add('hidden');
   }
   document.getElementById('adminBuscaResultadoWrap')?.classList.toggle('hidden', !isAdmin);
   document.getElementById('tourAdminGuideCard')?.classList.toggle('hidden', !isAdmin);
   document.getElementById('btnAbrirModalCriarBolao')?.classList.toggle('hidden', !ehSuper);
+  document.getElementById('cardConfigPushOneSignal')?.classList.toggle('hidden', !ehSuper);
 }
 
 // =========================================================================
@@ -1536,6 +1620,9 @@ window.addEventListener('keydown', e => {
     if (typeof fecharModalEditarResultado === 'function') fecharModalEditarResultado();
     if (typeof fecharModalEditarRodada === 'function') fecharModalEditarRodada();
     if (typeof fecharModalEditarPagamento === 'function') fecharModalEditarPagamento();
+  if (typeof fecharModalRepetirConcurso === 'function') fecharModalRepetirConcurso();
+    if (typeof fecharModalEditarDeposito === 'function') fecharModalEditarDeposito();
+    if (typeof fecharModalRepetirConcurso === 'function') fecharModalRepetirConcurso();
     if (typeof fecharCameraAoVivo === 'function') fecharCameraAoVivo();
   }
 });
@@ -1605,6 +1692,7 @@ function fazerLogout() {
   state.membrosPorBolao = {};
   state.creditos = [];
   state.comprovantes = [];
+  state.historicoDepositos = [];
   state.meuCreditoDisponivel = 0;
   state.ocrPixPendente = null;
   state.dashboardCarregado = false;
@@ -1743,6 +1831,8 @@ async function carregarDashboard(opcoes) {
       state.rankingHistorico = res.rankingHistorico || [];
       state.creditos = Array.isArray(res.creditos) ? res.creditos : [];
       state.comprovantes = Array.isArray(res.comprovantes) ? res.comprovantes : [];
+      state.historicoDepositos = Array.isArray(res.historicoDepositos) ? res.historicoDepositos : [];
+      state.onesignalOrigemChave = String(res.onesignal_origem_chave || '');
       if (res.meuCreditoDisponivel !== undefined && res.meuCreditoDisponivel !== null) {
         state.meuCreditoDisponivel = Number(res.meuCreditoDisponivel) || 0;
       } else {
@@ -1762,6 +1852,7 @@ async function carregarDashboard(opcoes) {
         const bItem = (state.boloes || []).find(b => String(b.bolao_id) === String(res.bolaoAtual.bolao_id));
         if (bItem) {
           if (res.bolaoAtual.valor_cota_fixa !== undefined) bItem.valor_cota_fixa = res.bolaoAtual.valor_cota_fixa;
+          if (res.bolaoAtual.valor_jogo_base !== undefined) bItem.valor_jogo_base = res.bolaoAtual.valor_jogo_base;
           if (res.bolaoAtual.data_criacao !== undefined) bItem.data_criacao = res.bolaoAtual.data_criacao;
           if (res.bolaoAtual.minha_cota !== undefined) bItem.minha_cota = res.bolaoAtual.minha_cota;
         }
@@ -1779,6 +1870,7 @@ async function carregarDashboard(opcoes) {
 
       if (typeof renderUltimoResultado === 'function') renderUltimoResultado();
       if (typeof renderMinhasPendencias === 'function') renderMinhasPendencias();
+      if (typeof renderMeusDepositos === 'function') renderMeusDepositos();
       if (typeof renderMeusCreditos === 'function') renderMeusCreditos();
       if (typeof renderJogosPorConcurso === 'function') renderJogosPorConcurso();
       if (typeof renderRodadas === 'function') renderRodadas();
@@ -1791,6 +1883,7 @@ async function carregarDashboard(opcoes) {
 
       if (usuarioEhAdminNoBolao()) {
         if (typeof renderAdminFormRodada === 'function') renderAdminFormRodada();
+        if (typeof atualizarStatusCardOneSignalAdmin === 'function') atualizarStatusCardOneSignalAdmin();
         if (!opts.pularPainelAdmin && state.abaAtual === 'tabAdmin' && typeof carregarPainelFase4 === 'function') {
           carregarPainelFase4();
         }

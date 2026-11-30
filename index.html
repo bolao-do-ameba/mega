@@ -13,7 +13,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Bolão Ameba" />
 
-  <link rel="stylesheet" href="./css/styles.css?v=18" />
+  <link rel="stylesheet" href="./css/styles.css?v=19" />
 
   <script src="./config.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
@@ -308,6 +308,21 @@
         </details>
       </div>
 
+      <!-- HISTÓRICO DE DEPÓSITOS DO USUÁRIO (COM EDITAR / APAGAR / AUDITORIA) -->
+      <div id="boxMeusDepositos" class="card hidden">
+        <div class="row-between" style="margin-bottom:10px;">
+          <div class="card-title-row" style="margin-bottom:0;">
+            <h2 style="margin:0;">📜 Meus Depósitos & Histórico</h2>
+            <button type="button" class="info-btn" onclick="abrirInfoModal('historico_depositos')" aria-label="Informações sobre histórico de depósitos">i</button>
+          </div>
+          <div class="filter-pills" style="margin-bottom:0;">
+            <button type="button" class="pill-btn active" data-filtro="todos" onclick="trocarFiltroMeusDepositos('todos', this)">Todos</button>
+            <button type="button" class="pill-btn" data-filtro="ativos" onclick="trocarFiltroMeusDepositos('ativos', this)">Ativos</button>
+          </div>
+        </div>
+        <div id="listaMeusDepositos"></div>
+      </div>
+
       <!-- HISTÓRICO DE CRÉDITOS DO USUÁRIO NESTE BOLÃO -->
       <div id="boxMeusCreditos" class="card hidden">
         <div class="card-title-row">
@@ -326,6 +341,7 @@
           <button type="button" class="info-btn" onclick="abrirInfoModal('jogos_rodadas')" aria-label="Informações sobre rodadas e concursos">i</button>
         </div>
         <div class="toolbar-inline">
+          <button id="btnAbrirRepetirConcurso" type="button" class="btn-secondary btn-sm hidden" onclick="abrirModalRepetirConcurso('')">🔁 Repetir Concurso</button>
           <button id="btnAbrirCadastroJogos" type="button" class="btn-primary btn-sm hidden" onclick="abrirCadastroJogos()">＋ Nova Rodada</button>
           <div class="filter-pills" style="margin-bottom:0;">
             <button type="button" class="pill-btn active" data-visao="ambos" onclick="trocarVisaoJogosRodadas('ambos', this)">Tudo</button>
@@ -368,14 +384,18 @@
         <input id="rodadaDescricao" type="text" readonly placeholder="Ex: 3087 a 3090" />
 
         <label for="rodadaValorTotal">Valor Total Gasto na Rodada (R$)</label>
-        <input id="rodadaValorTotal" type="text" inputmode="decimal" placeholder="72,00" oninput="recalcularPreviewRodada()" />
+        <input id="rodadaValorTotal" type="text" inputmode="decimal" placeholder="72,00" oninput="aoDigitarValorManualNovaRodada()" />
+        <div id="prevValorEstimadoJogos" class="muted" style="margin-top:6px; font-size:0.8rem;"></div>
 
         <div class="row-between" style="margin-top:14px; margin-bottom:6px;">
           <div class="card-title-row" style="margin-bottom:0;">
             <h3 style="margin:0; color:var(--text);">🎟️ Jogos da Rodada</h3>
             <button type="button" class="info-btn" onclick="abrirInfoModal('admin_ocr')" aria-label="Informações sobre leitura de múltiplas fotos e seleção de dezenas">i</button>
           </div>
-          <button type="button" class="btn-secondary btn-sm" onclick="adicionarJogoBuilder('novo')">＋ Jogo Manual</button>
+          <div class="toolbar-inline" style="gap:6px;">
+            <button type="button" class="btn-secondary btn-sm" onclick="abrirModalRepetirConcurso('')">🔁 Repetir de Concurso</button>
+            <button type="button" class="btn-secondary btn-sm" onclick="adicionarJogoBuilder('novo')">＋ Jogo Manual</button>
+          </div>
         </div>
 
         <div id="scannerBilheteArea" class="scanner-toolbar">
@@ -487,10 +507,16 @@
       <div id="cardResumoDepositos" class="card hidden">
         <div class="row-between" style="margin-bottom:10px;">
           <div class="card-title-row" style="margin-bottom:0;">
-            <h2 style="margin:0;">💰 Depósitos & Créditos</h2>
-            <button type="button" class="info-btn" onclick="abrirInfoModal('credito')" aria-label="Informações sobre depósitos e créditos">i</button>
+            <h2 style="margin:0;">💰 Histórico de Depósitos</h2>
+            <button type="button" class="info-btn" onclick="abrirInfoModal('historico_depositos')" aria-label="Informações sobre histórico de depósitos">i</button>
           </div>
-          <span id="resumoDepositosTotalBadge" class="badge badge-green">R$ 0,00</span>
+          <div class="toolbar-inline" style="gap:6px;">
+            <span id="resumoDepositosTotalBadge" class="badge badge-green">R$ 0,00</span>
+          </div>
+        </div>
+        <div class="filter-pills" style="margin-bottom:10px;">
+          <button type="button" class="pill-btn active" data-filtro="todos" onclick="trocarFiltroResumoDepositos('todos', this)">Todos (incl. apagados)</button>
+          <button type="button" class="pill-btn" data-filtro="ativos" onclick="trocarFiltroResumoDepositos('ativos', this)">Somente Ativos</button>
         </div>
         <div id="listaResumoDepositos"></div>
       </div>
@@ -703,6 +729,27 @@
         <div id="feedbackSolicitacoesAdmin"></div>
       </div>
 
+      <!-- CONFIGURAÇÃO PUSH ONESIGNAL (SUPER ADMIN) -->
+      <div id="cardConfigPushOneSignal" class="card hidden">
+        <div class="row-between" style="margin-bottom:10px;">
+          <div class="card-title-row" style="margin-bottom:0;">
+            <h2 style="margin:0;">🔔 Push (OneSignal)</h2>
+            <button type="button" class="info-btn" onclick="abrirInfoModal('admin_push')" aria-label="Como gerar nova chave OneSignal">i</button>
+          </div>
+          <span id="adminOneSignalOrigemBadge" class="badge badge-blue">GAS</span>
+        </div>
+        <div class="muted" style="margin-bottom:8px; font-size:0.8rem;">
+          Se o envio de cobranças der <strong>HTTP 401</strong>, gere uma nova <strong>App API Key</strong> (<code>os_v2_app_...</code>) no OneSignal e salve aqui sem precisar mexer no código.
+        </div>
+        <label for="adminOneSignalApiKey">Nova App API Key do OneSignal</label>
+        <input id="adminOneSignalApiKey" type="password" autocomplete="off" placeholder="Cole aqui a chave os_v2_app_..." />
+        <div class="toolbar-inline" style="margin-top:10px;">
+          <button id="btnSalvarChaveOneSignal" type="button" class="btn-primary btn-sm" onclick="salvarChaveOneSignalAdmin()">Salvar e Testar Chave</button>
+          <button id="btnTestarPushOneSignal" type="button" class="btn-secondary btn-sm" onclick="testarPushOneSignalAdmin()">🔔 Testar Push no meu celular</button>
+        </div>
+        <div id="feedbackOneSignalAdmin"></div>
+      </div>
+
       <!-- GERENCIAR BOLÕES (LISTA ÚNICA — CADA BOLÃO COM CONFIG, PIX, CONVITE E MEMBROS) -->
       <div id="cardGerenciarBoloes" class="card">
         <div class="row-between" style="margin-bottom:12px;">
@@ -829,6 +876,10 @@
         <label for="novoBolaoValorCotaFixa">Valor da Cota Fixa (R$)</label>
         <input id="novoBolaoValorCotaFixa" type="text" inputmode="decimal" placeholder="Ex: 20,00" />
       </div>
+      <div id="wrapNovoBolaoValorJogo" class="hidden">
+        <label for="novoBolaoValorJogoBase">Valor do Jogo 6 dez. (R$)</label>
+        <input id="novoBolaoValorJogoBase" type="text" inputmode="decimal" placeholder="Ex: 6,00" value="6,00" />
+      </div>
       <div>
         <label for="novoBolaoCor">Cor do Card</label>
         <input id="novoBolaoCor" type="color" value="#10b981" />
@@ -941,6 +992,89 @@
   </div>
 </div>
 
+<!-- MODAL REPETIR JOGOS DE UM CONCURSO ANTERIOR (ADMIN) -->
+<div id="repetirConcursoModal" class="info-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="repConcModalTitle" onclick="if(event.target===this) fecharModalRepetirConcurso()">
+  <div class="edit-modal-card">
+    <div class="info-modal-head">
+      <div>
+        <h3 id="repConcModalTitle">🔁 Repetir Jogos de Concurso</h3>
+        <div id="repConcModalSub" class="muted" style="font-size:0.78rem; margin-top:2px;">Copia todos os jogos de um concurso e aplica nos concursos escolhidos</div>
+      </div>
+      <button type="button" class="tour-close-btn" onclick="fecharModalRepetirConcurso()" aria-label="Fechar">✕</button>
+    </div>
+
+    <label for="repConcOrigemSelect">1. Copiar todos os jogos do concurso:</label>
+    <select id="repConcOrigemSelect" onchange="aoTrocarOrigemRepetirConcurso()"></select>
+
+    <div id="repConcJogosResumo" class="muted" style="margin-top:8px; font-size:0.8rem;"></div>
+    <div id="repConcJogosPreview" class="rep-jogos-preview-box"></div>
+
+    <div style="margin-top:14px;">
+      <label style="margin-top:0;">2. Para quais concursos esses jogos devem valer?</label>
+      <div class="filter-pills" style="margin-bottom:10px;">
+        <button id="btnRepModoIntervalo" type="button" class="pill-btn active" onclick="trocarModoRepetirConcurso('intervalo')">Intervalo (sequência)</button>
+        <button id="btnRepModoAvulsos" type="button" class="pill-btn" onclick="trocarModoRepetirConcurso('avulsos')">Concursos avulsos</button>
+      </div>
+
+      <div id="blocoRepModoIntervalo" class="grid-3">
+        <div>
+          <label for="repConcInicio">Conc. Inicial</label>
+          <input id="repConcInicio" type="number" inputmode="numeric" min="1" placeholder="Ex: 2951" oninput="recalcularModalRepetirConcurso(false)" />
+        </div>
+        <div>
+          <label for="repConcFim">Conc. Final</label>
+          <input id="repConcFim" type="number" inputmode="numeric" min="1" placeholder="Ex: 2954" oninput="recalcularModalRepetirConcurso(false)" />
+        </div>
+        <div>
+          <label for="repConcDataBilhete">Data do Bilhete</label>
+          <input id="repConcDataBilhete" type="date" />
+        </div>
+      </div>
+
+      <div id="blocoRepModoAvulsos" class="hidden">
+        <div class="grid-2">
+          <div>
+            <label for="repConcAvulsos">Concursos (separados por vírgula ou hífen)</label>
+            <input id="repConcAvulsos" type="text" placeholder="Ex: 2952, 2955, 2958 ou 2951-2954" oninput="recalcularModalRepetirConcurso(false)" />
+          </div>
+          <div>
+            <label for="repConcDataBilheteAvulso">Data do Bilhete</label>
+            <input id="repConcDataBilheteAvulso" type="date" />
+          </div>
+        </div>
+      </div>
+
+      <div id="repConcIntervaloInfo" class="muted" style="margin-top:6px; font-size:0.8rem;"></div>
+    </div>
+
+    <div style="margin-top:12px;">
+      <div class="row-between" style="margin-bottom:4px;">
+        <label for="repConcValorTotal" style="margin:0;">3. Valor Total da Rodada (R$)</label>
+        <button type="button" class="btn-secondary icon-action-btn" onclick="recalcularValorAutoRepetirConcurso()">↻ Recalcular</button>
+      </div>
+      <input id="repConcValorTotal" type="text" inputmode="decimal" placeholder="Ex: 72,00" oninput="aoDigitarValorManualRepetirConcurso()" />
+      <div id="repConcCalcInfo" class="muted" style="margin-top:6px; font-size:0.8rem;"></div>
+    </div>
+
+    <div class="summary-strip" style="margin-top:12px;">
+      <div>Cotas do Bolão: <strong id="repPrevTotalCotas">0</strong></div>
+      <div><span id="repPrevStatusCotas" class="badge badge-green">OK</span></div>
+      <div>1 Cota: <strong id="repPrevValorInteira">R$ 0,00</strong></div>
+      <div>0,5 Cota: <strong id="repPrevValorMeia">R$ 0,00</strong></div>
+    </div>
+    <div id="repConcHint" class="muted" style="margin:-4px 0 8px; font-size:0.78rem;"></div>
+    <div id="repConcFeedback"></div>
+
+    <div class="toolbar-inline" style="margin-top:14px; justify-content:space-between;">
+      <button type="button" class="btn-secondary btn-sm" onclick="enviarRepeticaoParaFormulario()">✏️ Editar jogos antes</button>
+      <div class="toolbar-inline" style="gap:6px;">
+        <button type="button" class="btn-secondary btn-sm" onclick="fecharModalRepetirConcurso()">Cancelar</button>
+        <button id="btnConfirmarRepetirConcurso" type="button" class="btn-primary btn-sm" onclick="confirmarRepetirConcurso()" disabled>🔁 Repetir e Salvar</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- MODAL DE EDIÇÃO DE CONCURSO E JOGOS (ADMIN) -->
 <div id="editRodadaModal" class="info-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="editRodadaModalTitle" onclick="if(event.target===this) fecharModalEditarRodada()">
   <div class="edit-modal-card">
@@ -1011,6 +1145,46 @@
         <button type="button" class="btn-secondary btn-sm" onclick="fecharModalEditarRodada()">Cancelar</button>
         <button id="btnSalvarEdicaoRodada" type="button" class="btn-primary btn-sm" onclick="salvarEdicaoRodada()">Salvar</button>
       </div>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL DE EDIÇÃO DE DEPÓSITO (USUÁRIO OU ADMIN) -->
+<div id="editarDepositoModal" class="info-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="editDepModalTitle" onclick="if(event.target===this) fecharModalEditarDeposito()">
+  <div class="edit-modal-card" style="width:min(450px, 100%);">
+    <div class="info-modal-head">
+      <div>
+        <h3 id="editDepModalTitle">✏️ Corrigir Depósito</h3>
+        <div id="editDepResumo" class="muted" style="font-size:0.78rem; margin-top:2px;"></div>
+      </div>
+      <button type="button" class="tour-close-btn" onclick="fecharModalEditarDeposito()" aria-label="Fechar">✕</button>
+    </div>
+
+    <input id="editDepId" type="hidden" />
+
+    <div class="grid-2">
+      <div>
+        <label for="editDepValor">Valor do depósito (R$)</label>
+        <input id="editDepValor" type="text" inputmode="decimal" placeholder="Ex: 20,00" />
+      </div>
+      <div>
+        <label for="editDepData">Data</label>
+        <input id="editDepData" type="date" />
+      </div>
+    </div>
+
+    <label for="editDepObs">Observação</label>
+    <input id="editDepObs" type="text" placeholder="Ex: Correção de valor / Pix confirmado" />
+
+    <div class="muted" style="margin-top:8px; font-size:0.76rem;">
+      Ao salvar, suas pendências, créditos e o Resumo do bolão são recalculados automaticamente e a alteração fica gravada no histórico.
+    </div>
+
+    <div id="editDepFeedback"></div>
+
+    <div class="toolbar-inline" style="margin-top:14px; justify-content:flex-end;">
+      <button type="button" class="btn-secondary btn-sm" onclick="fecharModalEditarDeposito()">Cancelar</button>
+      <button id="btnSalvarEdicaoDep" type="button" class="btn-primary btn-sm" onclick="salvarEdicaoDepositoUsuario()">Salvar Correção</button>
     </div>
   </div>
 </div>
@@ -1227,12 +1401,12 @@
 </div>
 
 <!-- MÓDULOS JAVASCRIPT (CARREGADOS EM ORDEM) -->
-<script src="./js/core.js?v=18"></script>
-<script src="./js/convite.js?v=18"></script>
-<script src="./js/ocr-pix.js?v=18"></script>
-<script src="./js/ocr-bilhete.js?v=18"></script>
-<script src="./js/abas-membro.js?v=18"></script>
-<script src="./js/abas-admin.js?v=18"></script>
-<script src="./js/tour.js?v=18"></script>
+<script src="./js/core.js?v=19"></script>
+<script src="./js/convite.js?v=19"></script>
+<script src="./js/ocr-pix.js?v=19"></script>
+<script src="./js/ocr-bilhete.js?v=19"></script>
+<script src="./js/abas-membro.js?v=19"></script>
+<script src="./js/abas-admin.js?v=19"></script>
+<script src="./js/tour.js?v=19"></script>
 </body>
 </html>

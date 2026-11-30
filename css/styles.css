@@ -2038,3 +2038,131 @@ details.bolao-config-accordion .concurso-chevron {
   font-size: 0.72rem;
   font-weight: 700;
 }
+
+
+/* =========================================================================
+   HISTÓRICO DE DEPÓSITOS (EDITAR / APAGAR / AUDITORIA)
+   ========================================================================= */
+.deposito-item {
+  border-radius: 12px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(15, 23, 42, 0.52);
+  padding: 12px;
+  margin-bottom: 10px;
+}
+
+.deposito-item.is-deleted {
+  opacity: 0.68;
+  border-style: dashed;
+  border-color: rgba(248, 113, 113, 0.38);
+  background: rgba(127, 29, 29, 0.14);
+}
+
+.deposito-item-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.deposito-valor {
+  font-size: 1rem;
+  font-weight: 800;
+  color: #34d399;
+}
+
+.deposito-valor.is-deleted {
+  color: #fca5a5;
+  text-decoration: line-through;
+}
+
+.deposito-meta {
+  font-size: 0.78rem;
+  color: var(--muted);
+  margin-top: 3px;
+  line-height: 1.35;
+}
+
+.deposito-actions-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.deposito-audit-details {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(148, 163, 184, 0.22);
+}
+
+.deposito-audit-details summary {
+  cursor: pointer;
+  font-size: 0.76rem;
+  color: #93c5fd;
+  font-weight: 600;
+  user-select: none;
+}
+
+.deposito-audit-list {
+  margin: 6px 0 0;
+  padding-left: 16px;
+  font-size: 0.75rem;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.deposito-audit-list li {
+  margin-bottom: 3px;
+}
+
+
+/* =========================================================================
+   REPETIR JOGOS DE CONCURSO & PILL VALOR DO JOGO BASE (BOLÃO FREQUENTE)
+   ========================================================================= */
+.valor-jogo-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.42);
+  color: #6ee7b7;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.rep-jogos-preview-box {
+  margin-top: 8px;
+  max-height: 155px;
+  overflow-y: auto;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: rgba(11, 19, 32, 0.65);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rep-jogo-mini {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(30, 41, 59, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  font-size: 0.8rem;
+}
+
+.rep-jogo-nums {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 700;
+  color: #e2e8f0;
+  letter-spacing: 0.03em;
+}
