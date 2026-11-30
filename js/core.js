@@ -1698,6 +1698,8 @@ function trocarAba(tabId, btnEl) {
     centralizarCardAtivoCarrossel();
   } else if (tabId === 'tabCadastro' && typeof renderMeusBoloesPerfil === 'function') {
     renderMeusBoloesPerfil();
+  } else if (tabId === 'tabAdmin' && usuarioEhAdminNoBolao() && typeof carregarPainelFase4 === 'function') {
+    carregarPainelFase4();
   }
 
   if (!window.tourState || !window.tourState.ativo) {
@@ -1705,79 +1707,103 @@ function trocarAba(tabId, btnEl) {
   }
 }
 
-async function carregarDashboard() {
+let _dashboardEmAndamentoPromise = null;
+
+async function carregarDashboard(opcoes) {
   if (!state.bolaoId) return;
-  try {
-    const res = await apiPost({ action: 'getDashboard' });
-    if (!res.success) {
-      if (res.code === 'UNAUTHORIZED') {
-        const mensagem = res.message || 'Sua sessão expirou. Entre novamente.';
-        fazerLogout();
-        showMsg('loginFeedback', escapeHtml(mensagem), 'warn');
-      }
-      return;
-    }
+  const opts = opcoes && typeof opcoes === 'object' ? opcoes : {};
 
-    state.dashboardCarregado = true;
-    state.usuarios = res.usuarios || [];
-    state.rodadas = res.rodadas || [];
-    state.participacoes = res.participacoes || [];
-    state.resultados = res.resultados || [];
-    state.devedoresAtuais = res.devedoresAtuais || [];
-    state.rankingHistorico = res.rankingHistorico || [];
-    state.creditos = Array.isArray(res.creditos) ? res.creditos : [];
-    state.comprovantes = Array.isArray(res.comprovantes) ? res.comprovantes : [];
-    if (res.meuCreditoDisponivel !== undefined && res.meuCreditoDisponivel !== null) {
-      state.meuCreditoDisponivel = Number(res.meuCreditoDisponivel) || 0;
-    } else {
-      const uidAtual = String(state.user && state.user.id_usuario || '').trim();
-      state.meuCreditoDisponivel = Number(
-        state.creditos
-          .filter(c => String(c.id_usuario || '').trim() === uidAtual)
-          .reduce((acc, c) => acc + (Number(c.valor_disponivel) || 0), 0)
-          .toFixed(2)
-      );
-    }
-    state.configPix = res.configPix || state.configPix;
-    if (Array.isArray(res.boloes) && res.boloes.length > 0) {
-      state.boloes = res.boloes;
-    }
-    if (res.bolaoAtual && res.bolaoAtual.bolao_id) {
-      const bItem = (state.boloes || []).find(b => String(b.bolao_id) === String(res.bolaoAtual.bolao_id));
-      if (bItem) {
-        if (res.bolaoAtual.valor_cota_fixa !== undefined) bItem.valor_cota_fixa = res.bolaoAtual.valor_cota_fixa;
-        if (res.bolaoAtual.data_criacao !== undefined) bItem.data_criacao = res.bolaoAtual.data_criacao;
-        if (res.bolaoAtual.minha_cota !== undefined) bItem.minha_cota = res.bolaoAtual.minha_cota;
-      }
-    }
-
-    const eu = state.usuarios.find(u => u.id_usuario === state.user.id_usuario);
-    if (eu) {
-      state.user.nome_comprovante = eu.nome_comprovante || eu.nome;
-      localStorage.setItem('bolao_ameba_user', JSON.stringify(state.user));
-    }
-
-    atualizarBadgesEPermissoes();
-    atualizarIdentidadeBolao();
-    aplicarConfigPixNaInterface();
-
-    if (typeof renderUltimoResultado === 'function') renderUltimoResultado();
-    if (typeof renderMinhasPendencias === 'function') renderMinhasPendencias();
-    if (typeof renderMeusCreditos === 'function') renderMeusCreditos();
-    if (typeof renderJogosPorConcurso === 'function') renderJogosPorConcurso();
-    if (typeof renderRodadas === 'function') renderRodadas();
-    if (typeof popularFiltroMesesResumo === 'function') popularFiltroMesesResumo();
-    if (typeof renderResumoMensal === 'function') renderResumoMensal();
-    if (typeof renderRankings === 'function') renderRankings();
-    if (typeof renderMeusBoloesPerfil === 'function') renderMeusBoloesPerfil();
-    if (typeof renderMinhasTransferencias === 'function') renderMinhasTransferencias();
-    if (typeof renderCadastroUsuarios === 'function') renderCadastroUsuarios();
-
-    if (usuarioEhAdminNoBolao()) {
-      if (typeof renderAdminFormRodada === 'function') renderAdminFormRodada();
-      if (typeof carregarPainelFase4 === 'function') carregarPainelFase4();
-    }
-  } catch (err) {
-    alert('Erro ao carregar dados: ' + err.message);
+  // Evita disparar 2+ requisições getDashboard simultâneas (causava lentidão e erro)
+  if (_dashboardEmAndamentoPromise && !opts.forcarNova) {
+    return _dashboardEmAndamentoPromise;
   }
+
+  const bolaoIdRequisitado = String(state.bolaoId || '');
+  const executar = async () => {
+    try {
+      const res = await apiPost({ action: 'getDashboard', bolao_id: bolaoIdRequisitado });
+      // Se o usuário trocou de bolão enquanto aguardava resposta antiga, ignora resposta obsoleta
+      if (String(state.bolaoId || '') !== bolaoIdRequisitado) return;
+
+      if (!res.success) {
+        if (res.code === 'UNAUTHORIZED') {
+          const mensagem = res.message || 'Sua sessão expirou. Entre novamente.';
+          fazerLogout();
+          showMsg('loginFeedback', escapeHtml(mensagem), 'warn');
+        }
+        return;
+      }
+
+      state.dashboardCarregado = true;
+      state.usuarios = res.usuarios || [];
+      state.rodadas = res.rodadas || [];
+      state.participacoes = res.participacoes || [];
+      state.resultados = res.resultados || [];
+      state.devedoresAtuais = res.devedoresAtuais || [];
+      state.rankingHistorico = res.rankingHistorico || [];
+      state.creditos = Array.isArray(res.creditos) ? res.creditos : [];
+      state.comprovantes = Array.isArray(res.comprovantes) ? res.comprovantes : [];
+      if (res.meuCreditoDisponivel !== undefined && res.meuCreditoDisponivel !== null) {
+        state.meuCreditoDisponivel = Number(res.meuCreditoDisponivel) || 0;
+      } else {
+        const uidAtual = String(state.user && state.user.id_usuario || '').trim();
+        state.meuCreditoDisponivel = Number(
+          state.creditos
+            .filter(c => String(c.id_usuario || '').trim() === uidAtual)
+            .reduce((acc, c) => acc + (Number(c.valor_disponivel) || 0), 0)
+            .toFixed(2)
+        );
+      }
+      state.configPix = res.configPix || state.configPix;
+      if (Array.isArray(res.boloes) && res.boloes.length > 0) {
+        state.boloes = res.boloes;
+      }
+      if (res.bolaoAtual && res.bolaoAtual.bolao_id) {
+        const bItem = (state.boloes || []).find(b => String(b.bolao_id) === String(res.bolaoAtual.bolao_id));
+        if (bItem) {
+          if (res.bolaoAtual.valor_cota_fixa !== undefined) bItem.valor_cota_fixa = res.bolaoAtual.valor_cota_fixa;
+          if (res.bolaoAtual.data_criacao !== undefined) bItem.data_criacao = res.bolaoAtual.data_criacao;
+          if (res.bolaoAtual.minha_cota !== undefined) bItem.minha_cota = res.bolaoAtual.minha_cota;
+        }
+      }
+
+      const eu = state.usuarios.find(u => u.id_usuario === state.user.id_usuario);
+      if (eu) {
+        state.user.nome_comprovante = eu.nome_comprovante || eu.nome;
+        localStorage.setItem('bolao_ameba_user', JSON.stringify(state.user));
+      }
+
+      atualizarBadgesEPermissoes();
+      atualizarIdentidadeBolao();
+      aplicarConfigPixNaInterface();
+
+      if (typeof renderUltimoResultado === 'function') renderUltimoResultado();
+      if (typeof renderMinhasPendencias === 'function') renderMinhasPendencias();
+      if (typeof renderMeusCreditos === 'function') renderMeusCreditos();
+      if (typeof renderJogosPorConcurso === 'function') renderJogosPorConcurso();
+      if (typeof renderRodadas === 'function') renderRodadas();
+      if (typeof popularFiltroMesesResumo === 'function') popularFiltroMesesResumo();
+      if (typeof renderResumoMensal === 'function') renderResumoMensal();
+      if (typeof renderRankings === 'function') renderRankings();
+      if (typeof renderMeusBoloesPerfil === 'function') renderMeusBoloesPerfil();
+      if (typeof renderMinhasTransferencias === 'function') renderMinhasTransferencias();
+      if (typeof renderCadastroUsuarios === 'function') renderCadastroUsuarios();
+
+      if (usuarioEhAdminNoBolao()) {
+        if (typeof renderAdminFormRodada === 'function') renderAdminFormRodada();
+        if (!opts.pularPainelAdmin && state.abaAtual === 'tabAdmin' && typeof carregarPainelFase4 === 'function') {
+          carregarPainelFase4();
+        }
+      }
+    } catch (err) {
+      if (!opts.silencioso) {
+        alert('Erro ao carregar dados: ' + (err && err.message ? err.message : String(err)));
+      }
+    } finally {
+      _dashboardEmAndamentoPromise = null;
+    }
+  };
+
+  _dashboardEmAndamentoPromise = executar();
+  return _dashboardEmAndamentoPromise;
 }

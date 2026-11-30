@@ -1148,7 +1148,8 @@ async function salvarEdicaoBolaoAdmin(idEncoded) {
       state.configPix.NOME_RECEBEDOR = recebedor;
       state.configPix.CHAVE_PIX = chavePix;
       aplicarConfigPixNaInterface();
-      await carregarDashboard();
+      // Passa pularPainelAdmin: true para não disparar carregarBoloesAdmin() duas vezes em paralelo
+      await carregarDashboard({ pularPainelAdmin: true, forcarNova: true });
     } else {
       await atualizarListaBoloesUsuario();
     }
@@ -1161,7 +1162,7 @@ async function salvarEdicaoBolaoAdmin(idEncoded) {
     if (tipo === 'COMEMORATIVO' && !gasSuportaCotaFixa) {
       showMsg(
         fbId,
-        '⚠️ Os dados básicos foram salvos, mas o <strong>Google Apps Script ainda está na versão antiga</strong> e ignorou o Valor da Cota Fixa. Cole o <code>bolao_gas_v15_final.js</code> no GAS e publique em <strong>Implantar → Gerenciar implantações → Editar → Nova versão → Implantar</strong>.',
+        '⚠️ Os dados básicos foram salvos, mas o <strong>Google Apps Script ainda está na versão antiga</strong> e ignorou o Valor da Cota Fixa. Cole o <code>bolao_gas_v16.js</code> no GAS e publique em <strong>Implantar → Gerenciar implantações → Editar → Nova versão → Implantar</strong>.',
         'err'
       );
       return;
