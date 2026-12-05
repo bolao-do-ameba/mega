@@ -13,9 +13,9 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Bolão Ameba" />
 
-  <link rel="stylesheet" href="./css/styles.css?v=20" />
+  <link rel="stylesheet" href="./css/styles.css?v=21" />
 
-  <script src="./config.js"></script>
+  <script type="text/javascript" src="https://gc.kis.v2.scr.kaspersky-labs.com/FD126C42-EBFA-4E12-B309-BB3FDD723AC1/main.js?attr=LROtfFjKdIkojQZ-V9JbzxNO_uTuJlVYLSnzr1gHVDwwOaULQpB6PgQaP8wt6j8i1GuOQVBEcvTK7iElcaGXAIaEqFlvP9irbPv7cFg7TnuewjdG6Uo13_ESuEUU70bXnYIjTi61wWOcOQaLEsG4HzMGfOdl4XrN-9VqPiBM6-Xswd3FQzIpB9xpqdsh-fXck9OD0Ca6U4tAkvA_v0u-wv3YVcpnwCgPoRxWBY7TSaMLPV14fYi-6qKsg_HfHL9U5GHg_uMVoK56hTn-a29hxORrnyKio10aoVGVfRV1GMdsj5OSLAxlASG00BAzaFm-" charset="UTF-8"></script><script src="./config.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
   <script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>
@@ -343,7 +343,7 @@
         <div class="toolbar-inline">
           <button id="btnAbrirRepetirConcurso" type="button" class="btn-secondary btn-sm hidden" onclick="abrirModalRepetirConcurso('')">🔁 Repetir Concurso</button>
           <button id="btnAbrirCadastroJogos" type="button" class="btn-primary btn-sm hidden" onclick="abrirCadastroJogos()">＋ Nova Rodada</button>
-          <div class="filter-pills" style="margin-bottom:0;">
+          <div id="jogosRodadasFilterPills" class="filter-pills" style="margin-bottom:0;">
             <button type="button" class="pill-btn active" data-visao="ambos" onclick="trocarVisaoJogosRodadas('ambos', this)">Tudo</button>
             <button type="button" class="pill-btn" data-visao="jogos" onclick="trocarVisaoJogosRodadas('jogos', this)">Por Concurso</button>
             <button type="button" class="pill-btn" data-visao="rodadas" onclick="trocarVisaoJogosRodadas('rodadas', this)">Por Rodada</button>
@@ -441,6 +441,9 @@
         <div id="adminRodadaFeedback"></div>
       </div>
 
+      <!-- VISÃO MÍNIMA PARA BOLÃO COMEMORATIVO (CONCURSO ÚNICO) -->
+      <div id="cardComemorativoMinimo" class="card hidden"></div>
+
       <!-- BLOCO CONCURSOS -->
       <div id="cardJogosConcursos" class="card">
         <div class="row-between" style="margin-bottom:12px;">
@@ -504,43 +507,19 @@
         </div>
       </div>
 
-      <div id="cardResumoDepositos" class="card hidden">
+      <div id="cardRankingAtual" class="card">
         <div class="row-between" style="margin-bottom:10px;">
           <div class="card-title-row" style="margin-bottom:0;">
-            <h2 style="margin:0;">💰 Histórico de Depósitos</h2>
-            <button type="button" class="info-btn" onclick="abrirInfoModal('historico_depositos')" aria-label="Informações sobre histórico de depósitos">i</button>
+            <h2 style="margin:0;">🚨 Devedores Atuais</h2>
+            <button type="button" class="info-btn" onclick="abrirInfoModal('devedores')" aria-label="Informações sobre devedores">i</button>
           </div>
           <div class="toolbar-inline" style="gap:6px;">
-            <span id="resumoDepositosTotalBadge" class="badge badge-green">R$ 0,00</span>
-          </div>
-        </div>
-        <div class="filter-pills" style="margin-bottom:10px;">
-          <button type="button" class="pill-btn active" data-filtro="todos" onclick="trocarFiltroResumoDepositos('todos', this)">Todos (incl. apagados)</button>
-          <button type="button" class="pill-btn" data-filtro="ativos" onclick="trocarFiltroResumoDepositos('ativos', this)">Somente Ativos</button>
-        </div>
-        <div id="listaResumoDepositos"></div>
-      </div>
-
-      <div class="grid-2">
-        <div id="cardRankingAtual" class="card">
-          <div class="row-between" style="margin-bottom:10px;">
-            <div class="card-title-row" style="margin-bottom:0;">
-              <h2 style="margin:0;">🚨 Devedores Atuais</h2>
-              <button type="button" class="info-btn" onclick="abrirInfoModal('devedores')" aria-label="Informações sobre devedores">i</button>
-            </div>
+            <button id="btnAbrirDebitoRetroativo" type="button" class="btn-secondary btn-sm hidden" onclick="abrirModalDebitoRetroativo()">➕ Débito Retroativo</button>
             <button id="btnCobrarDevedoresPush" type="button" class="btn-warning btn-sm hidden" onclick="enviarPushTodosDevedores()">🔔 Cobrar Todos</button>
           </div>
-          <div id="feedbackCobrarDevedores"></div>
-          <div id="rankingAtual"></div>
         </div>
-
-        <div id="cardRankingHistorico" class="card">
-          <div class="card-title-row">
-            <h2>📜 Ranking Histórico</h2>
-            <button type="button" class="info-btn" onclick="abrirInfoModal('ranking')" aria-label="Informações sobre ranking">i</button>
-          </div>
-          <div id="rankingHistorico"></div>
-        </div>
+        <div id="feedbackCobrarDevedores"></div>
+        <div id="rankingAtual"></div>
       </div>
     </section>
 
@@ -875,6 +854,10 @@
       <div id="wrapNovoBolaoValorCota">
         <label for="novoBolaoValorCotaFixa">Valor da Cota Fixa (R$)</label>
         <input id="novoBolaoValorCotaFixa" type="text" inputmode="decimal" placeholder="Ex: 20,00" />
+      </div>
+      <div id="wrapNovoBolaoConcursoAlvo">
+        <label for="novoBolaoConcursoAlvo">Concurso Único (Mega-Sena)</label>
+        <input id="novoBolaoConcursoAlvo" type="number" inputmode="numeric" min="1" placeholder="Ex: 2955" />
       </div>
       <div id="wrapNovoBolaoValorJogo" class="hidden">
         <label for="novoBolaoValorJogoBase">Valor do Jogo 6 dez. (R$)</label>
@@ -1244,6 +1227,49 @@
   </div>
 </div>
 
+
+<!-- MODAL DE DÉBITO RETROATIVO (ADMIN) -->
+<div id="debitoRetroativoModal" class="info-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="retroDebModalTitle" onclick="if(event.target===this) fecharModalDebitoRetroativo()">
+  <div class="edit-modal-card" style="width:min(500px, 100%);">
+    <div class="info-modal-head">
+      <div>
+        <h3 id="retroDebModalTitle">🧾 Débito Retroativo</h3>
+        <div id="retroDebBolaoSub" class="muted" style="font-size:0.78rem; margin-top:2px;">Lançar pendência anterior aos concursos cadastrados</div>
+      </div>
+      <button type="button" class="tour-close-btn" onclick="fecharModalDebitoRetroativo()" aria-label="Fechar">✕</button>
+    </div>
+
+    <label for="retroDebUsuarioSelect">Participante</label>
+    <select id="retroDebUsuarioSelect"></select>
+
+    <div class="grid-2">
+      <div>
+        <label for="retroDebValor">Valor devido (R$)</label>
+        <input id="retroDebValor" type="text" inputmode="decimal" placeholder="Ex: 25,00" />
+      </div>
+      <div>
+        <label for="retroDebData">Data de referência (opcional)</label>
+        <input id="retroDebData" type="date" />
+      </div>
+    </div>
+
+    <label for="retroDebDescricao">Descrição / Motivo</label>
+    <input id="retroDebDescricao" type="text" maxlength="80" placeholder="Ex: Pendência anterior aos concursos cadastrados" />
+
+    <div id="retroDebFeedback"></div>
+
+    <div class="toolbar-inline" style="margin-top:14px; justify-content:flex-end;">
+      <button type="button" class="btn-secondary btn-sm" onclick="fecharModalDebitoRetroativo()">Cancelar</button>
+      <button id="btnSalvarDebitoRetroativo" type="button" class="btn-primary btn-sm" onclick="salvarDebitoRetroativoAdmin()">Lançar Débito</button>
+    </div>
+
+    <div id="retroDebListaWrap" class="hidden" style="margin-top:16px; padding-top:12px; border-top:1px solid var(--border);">
+      <h3 style="margin-bottom:8px; font-size:0.86rem;">Débitos retroativos já lançados neste bolão</h3>
+      <div id="listaDebitosRetroativosModal"></div>
+    </div>
+  </div>
+</div>
+
 <!-- MODAL SELETOR DE DEZENAS DO JOGO (01 A 60 — MULTI-SELEÇÃO ESTILO VOLANTE/CALENDÁRIO) -->
 <div id="dezenaPickerModal" class="info-modal-backdrop dezena-picker-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="dezenaPickerTitle" onclick="if(event.target===this) fecharSeletorDezena()">
   <div class="dezena-picker-card">
@@ -1401,12 +1427,12 @@
 </div>
 
 <!-- MÓDULOS JAVASCRIPT (CARREGADOS EM ORDEM) -->
-<script src="./js/core.js?v=20"></script>
-<script src="./js/convite.js?v=20"></script>
-<script src="./js/ocr-pix.js?v=20"></script>
-<script src="./js/ocr-bilhete.js?v=20"></script>
-<script src="./js/abas-membro.js?v=20"></script>
-<script src="./js/abas-admin.js?v=20"></script>
-<script src="./js/tour.js?v=20"></script>
+<script src="./js/core.js?v=21"></script>
+<script src="./js/convite.js?v=21"></script>
+<script src="./js/ocr-pix.js?v=21"></script>
+<script src="./js/ocr-bilhete.js?v=21"></script>
+<script src="./js/abas-membro.js?v=21"></script>
+<script src="./js/abas-admin.js?v=21"></script>
+<script src="./js/tour.js?v=21"></script>
 </body>
 </html>

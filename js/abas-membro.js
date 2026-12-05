@@ -257,8 +257,22 @@ function renderCardSaldoUsuarioBolao_() {
     card.classList.remove('saldo-positivo', 'saldo-negativo', 'saldo-zerado');
 
     const { valorCota, minhaCota, valorDevido, valorPago, saldoAberto } = sitComem;
+    const meuUidComem = String(state.user.id_usuario || '').trim();
+    const retrosAbertosComem = (state.participacoes || []).filter(p =>
+      String(p.id_usuario || '').trim() === meuUidComem &&
+      typeof ehParticipacaoDebitoRetroativo_ === 'function' &&
+      ehParticipacaoDebitoRetroativo_(p) &&
+      Number((parseValorMembro_(p.valor_devido) - parseValorMembro_(p.valor_pago || 0)).toFixed(2)) > 0
+    );
+    const saldoRetroComem = Number(
+      retrosAbertosComem.reduce((acc, p) => acc + Math.max(0, parseValorMembro_(p.valor_devido) - parseValorMembro_(p.valor_pago || 0)), 0).toFixed(2)
+    );
+    const saldoTotalComem = Number((saldoAberto + saldoRetroComem).toFixed(2));
+    if (saldoRetroComem > 0) {
+      atualizarBotaoGrandePagar_({ ...sitComem, saldoAberto: saldoTotalComem });
+    }
     const cotaTxt = String(minhaCota).replace('.', ',');
-    const temPendencia = saldoAberto > 0;
+    const temPendencia = saldoTotalComem > 0;
 
     if (temPendencia) {
       card.classList.add('saldo-negativo');
@@ -273,12 +287,32 @@ function renderCardSaldoUsuarioBolao_() {
       : (valorDevido > 0 ? '✅ Cotas Quitadas (Comemorativo)' : '🎟️ Bolão Comemorativo');
 
     const valorDestaque = temPendencia
-      ? `<div class="saldo-bolao-valor is-debt">-${formatBRL(saldoAberto)}</div>`
+      ? `<div class="saldo-bolao-valor is-debt">-${formatBRL(saldoTotalComem)}</div>`
       : `<div class="saldo-bolao-valor is-ok">${formatBRL(valorPago)}</div>`;
 
     const badgeDireita = temPendencia
       ? `<span class="badge badge-red">${escapeHtml(cotaTxt)} cota${minhaCota === 1 ? '' : 's'} • Falta pagar</span>`
       : `<span class="badge badge-green">${escapeHtml(cotaTxt)} cota${minhaCota === 1 ? '' : 's'} • Pago</span>`;
+
+    const listaRetroComemHtml = retrosAbertosComem.length > 0
+      ? `<div class="saldo-pendencias-lista">${retrosAbertosComem.map(p => {
+          const infoR = parsearInfoDebitoRetroativo_(p);
+          const salR = Number((parseValorMembro_(p.valor_devido) - parseValorMembro_(p.valor_pago || 0)).toFixed(2));
+          const dataTxt = infoR.data ? ` • ${escapeHtml(infoR.data)}` : '';
+          return `
+            <div class="list-item row-between">
+              <div>
+                <span class="badge-retro">Retroativo</span> <strong>${escapeHtml(infoR.descricao)}</strong>
+                <div class="muted">Devido: ${formatBRL(p.valor_devido)} • Pago: ${formatBRL(p.valor_pago || 0)}${dataTxt}</div>
+              </div>
+              <div class="toolbar-inline">
+                <span class="badge badge-red">Falta ${formatBRL(salR)}</span>
+                <button type="button" class="btn-primary btn-sm" onclick="abrirLeitor('${p.id_participacao}')">Pagar</button>
+              </div>
+            </div>
+          `;
+        }).join('')}</div>`
+      : '';
 
     conteudo.innerHTML = `
       <div class="saldo-bolao-head">
@@ -286,11 +320,12 @@ function renderCardSaldoUsuarioBolao_() {
           <div class="saldo-bolao-label">${tituloStatus}</div>
           ${valorDestaque}
           <div class="muted" style="margin-top:4px; font-size:0.8rem;">
-            Cota fixa: <strong>${formatBRL(valorCota)}</strong> • Total: <strong>${formatBRL(valorDevido)}</strong> • Pago: <strong style="color:#34d399;">${formatBRL(valorPago)}</strong>
+            Cota fixa: <strong>${formatBRL(valorCota)}</strong> • Total: <strong>${formatBRL(valorDevido)}</strong> • Pago: <strong style="color:#34d399;">${formatBRL(valorPago)}</strong>${saldoRetroComem > 0 ? ` • Retroativo: <strong style="color:#fbbf24;">${formatBRL(saldoRetroComem)}</strong>` : ''}
           </div>
         </div>
         ${badgeDireita}
       </div>
+      ${listaRetroComemHtml}
 
       <div class="cota-comemorativo-box">
         <div class="cota-comemorativo-row">
@@ -341,8 +376,28 @@ function renderCardSaldoUsuarioBolao_() {
     card.classList.add('saldo-negativo');
 
     const listaHtml = minhasAbertas.map(p => {
-      const rodada = (state.rodadas || []).find(r => r.id_rodada === p.id_rodada);
       const saldo = Number((parseValorMembro_(p.valor_devido) - parseValorMembro_(p.valor_pago || 0)).toFixed(2));
+      const ehRetro = typeof ehParticipacaoDebitoRetroativo_ === 'function' && ehParticipacaoDebitoRetroativo_(p);
+      if (ehRetro) {
+        const infoR = typeof parsearInfoDebitoRetroativo_ === 'function'
+          ? parsearInfoDebitoRetroativo_(p)
+          : { data: '', descricao: 'Débito retroativo' };
+        const dataTxt = infoR.data ? ` • ${escapeHtml(infoR.data)}` : '';
+        return `
+          <div class="list-item row-between">
+            <div>
+              <span class="badge-retro">Retroativo</span> <strong>${escapeHtml(infoR.descricao)}</strong>
+              <div class="muted">Devido: ${formatBRL(p.valor_devido)} • Pago: ${formatBRL(p.valor_pago || 0)}${dataTxt}</div>
+            </div>
+            <div class="toolbar-inline">
+              <span class="badge badge-red">Falta ${formatBRL(saldo)}</span>
+              <button type="button" class="btn-primary btn-sm" onclick="abrirLeitor('${p.id_participacao}')">Pagar</button>
+            </div>
+          </div>
+        `;
+      }
+
+      const rodada = (state.rodadas || []).find(r => r.id_rodada === p.id_rodada);
       const titulo = rodada
         ? (typeof obterTituloPadraoRodada_ === 'function' ? obterTituloPadraoRodada_(rodada) : rodada.descricao)
         : p.id_rodada;
@@ -372,7 +427,7 @@ function renderCardSaldoUsuarioBolao_() {
           <div class="saldo-bolao-valor is-debt">-${formatBRL(valorDevidoLiq)}</div>
           ${notaCredito}
         </div>
-        <span class="badge badge-red">${minhasAbertas.length} rodada${minhasAbertas.length > 1 ? 's' : ''}</span>
+        <span class="badge badge-red">${minhasAbertas.length} pendência${minhasAbertas.length > 1 ? 's' : ''}</span>
       </div>
       <div class="saldo-pendencias-lista">${listaHtml}</div>
     `;
@@ -716,6 +771,162 @@ function irParaPagarParticipacao(idParticipacao) {
 // =========================================================================
 // ABA 2 (UNIFICADA): JOGOS POR CONCURSO + CONCURSOS & RATEIOS
 // =========================================================================
+function renderModoMinimoComemorativo_() {
+  const bolao = typeof obterBolaoAtivoLocal === 'function' ? obterBolaoAtivoLocal() : null;
+  const ehComem = typeof bolaoEhComemorativo_ === 'function' && bolaoEhComemorativo_(bolao);
+  const cardMin = document.getElementById('cardComemorativoMinimo');
+  const pillsEl = document.getElementById('jogosRodadasFilterPills');
+  const cardConc = document.getElementById('cardJogosConcursos');
+  const cardRod = document.getElementById('cardRodadas');
+  const btnRep = document.getElementById('btnAbrirRepetirConcurso');
+
+  if (!ehComem) {
+    cardMin?.classList.add('hidden');
+    pillsEl?.classList.remove('hidden');
+    cardConc?.classList.toggle('hidden', state.visaoJogosRodadas === 'rodadas');
+    cardRod?.classList.toggle('hidden', state.visaoJogosRodadas === 'jogos');
+    return false;
+  }
+
+  pillsEl?.classList.add('hidden');
+  cardConc?.classList.add('hidden');
+  cardRod?.classList.add('hidden');
+  btnRep?.classList.add('hidden');
+
+  if (!cardMin) return true;
+  cardMin.classList.remove('hidden');
+
+  const isAdmin = usuarioEhAdminNoBolao();
+  const concAlvo = typeof obterConcursoAlvoBolao_ === 'function' ? obterConcursoAlvoBolao_(bolao) : '';
+  const mapaIdsGrupo = obterMapaIdsGrupoPorRodada_();
+
+  const itensJogos = [];
+  const vistos = new Set();
+  (state.rodadas || []).forEach(r => {
+    const jogos = Array.isArray(r.jogos) ? r.jogos : [];
+    if (jogos.length === 0) return;
+    const concsR = obterConcursosDaRodadaLocal(r);
+    if (concAlvo && concsR.length > 0 && !concsR.includes(concAlvo)) return;
+    const idsGrupo = mapaIdsGrupo[String(r.id_rodada)] || String(r.id_rodada);
+    jogos.forEach(dez => {
+      const norm = dez.map(n => String(n).padStart(2, '0'));
+      const chave = norm.join('-');
+      if (vistos.has(chave)) return;
+      vistos.add(chave);
+      itensJogos.push({ idRodada: r.id_rodada, idsGrupo, dezenas: norm });
+    });
+  });
+
+  if (!concAlvo) {
+    const dicaAdmin = isAdmin
+      ? `<div class="muted" style="margin-top:8px; font-size:0.82rem;">Como administrador, abra <strong>Admin → Bolões</strong> e preencha o campo <strong>Concurso Único (Mega-Sena)</strong> deste bolão.</div>`
+      : '';
+    cardMin.innerHTML = `
+      <div class="comem-min-header">
+        <div class="card-title-row" style="margin-bottom:0;">
+          <h2 style="margin:0;">🎯 ${escapeHtml((bolao && bolao.nome) || 'Bolão Comemorativo')}</h2>
+        </div>
+        <span class="badge badge-amber">Concurso não definido</span>
+      </div>
+      <div class="comem-min-status">
+        ⏳ Aguardando definição do concurso único deste bolão comemorativo.
+        ${dicaAdmin}
+      </div>
+    `;
+    return true;
+  }
+
+  const resultado = (state.resultados || []).find(res => String(res.concurso || '').trim() === concAlvo) || null;
+  const conf = conferirListaJogos(itensJogos.map(i => i.dezenas), resultado);
+
+  let statusHtml = '';
+  const badgeTopo = `<span class="comem-min-concurso-pill">🎟️ Concurso ${escapeHtml(concAlvo)}</span>`;
+
+  if (resultado) {
+    const bolinhasRes = (resultado.dezenas || []).map(d => `<span class="ball">${escapeHtml(d)}</span>`).join('');
+    const premiosBadges = [];
+    if (conf.senas > 0) premiosBadges.push(`<span class="badge badge-gold">🎉 ${conf.senas} SENA</span>`);
+    if (conf.quinas > 0) premiosBadges.push(`<span class="badge badge-green">🏆 ${conf.quinas} QUINA</span>`);
+    if (conf.quadras > 0) premiosBadges.push(`<span class="badge badge-amber">🍀 ${conf.quadras} QUADRA</span>`);
+    const btnEditRes = isAdmin
+      ? `<button type="button" class="btn-secondary icon-action-btn" onclick="abrirModalEditarResultado('${escapeHtml(concAlvo)}')">✏️ Resultado</button>`
+      : '';
+
+    statusHtml = `
+      <div class="comem-min-status">
+        <div class="row-between" style="margin-bottom:8px;">
+          <div><strong>🎱 Resultado oficial — Concurso ${escapeHtml(concAlvo)}</strong> <span class="muted">(${escapeHtml(resultado.data_apuracao || '-')})</span></div>
+          <div class="toolbar-inline" style="gap:6px;">
+            ${premiosBadges.join('')}
+            ${btnEditRes}
+          </div>
+        </div>
+        <div class="balls-wrap" style="margin:0;">${bolinhasRes}</div>
+      </div>
+    `;
+  } else {
+    const btnLancarRes = isAdmin
+      ? `<button type="button" class="btn-secondary icon-action-btn" onclick="abrirModalEditarResultado('${escapeHtml(concAlvo)}')">➕ Lançar resultado</button>`
+      : '';
+    statusHtml = `
+      <div class="comem-min-status row-between">
+        <div>⏳ <strong>Aguardando sorteio do concurso ${escapeHtml(concAlvo)}</strong>.</div>
+        ${btnLancarRes}
+      </div>
+    `;
+  }
+
+  let jogosHtml = '';
+  if (itensJogos.length > 0) {
+    const linhas = conf.itens.map((c, idx) => {
+      const meta = itensJogos[idx];
+      const btnEdit = isAdmin
+        ? `<button type="button" class="btn-secondary icon-action-btn" title="Editar jogos" onclick="abrirModalEditarRodada('${escapeHtml(meta.idsGrupo)}')">✏️</button>`
+        : '';
+      const dir = (c.badgeStatus || btnEdit)
+        ? `<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">${c.badgeStatus || ''}${btnEdit}</div>`
+        : '';
+      return `
+        <div class="jogo-row ${c.rowClass}">
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+            <span class="muted" style="min-width:44px; font-weight:700;">#${idx + 1}</span>
+            ${c.bolinhasHtml}
+          </div>
+          ${dir}
+        </div>
+      `;
+    }).join('');
+
+    jogosHtml = `
+      <div class="comem-min-jogos-wrap">
+        <div class="row-between" style="margin-bottom:8px;">
+          <strong style="font-size:0.9rem;">🎟️ Jogos do Concurso ${escapeHtml(concAlvo)}</strong>
+          <span class="muted">${itensJogos.length} jogo${itensJogos.length > 1 ? 's' : ''}</span>
+        </div>
+        ${linhas}
+      </div>
+    `;
+  } else {
+    jogosHtml = `
+      <div class="comem-min-jogos-wrap muted">
+        Nenhum jogo cadastrado ainda para o concurso ${escapeHtml(concAlvo)}.
+      </div>
+    `;
+  }
+
+  cardMin.innerHTML = `
+    <div class="comem-min-header">
+      <div class="card-title-row" style="margin-bottom:0;">
+        <h2 style="margin:0;">🎯 ${escapeHtml((bolao && bolao.nome) || 'Bolão Comemorativo')}</h2>
+      </div>
+      ${badgeTopo}
+    </div>
+    ${statusHtml}
+    ${jogosHtml}
+  `;
+  return true;
+}
+
 function trocarVisaoJogosRodadas(visao, btnEl) {
   const modo = ['ambos', 'jogos', 'rodadas'].includes(visao) ? visao : 'ambos';
   state.visaoJogosRodadas = modo;
@@ -724,6 +935,8 @@ function trocarVisaoJogosRodadas(visao, btnEl) {
     b.classList.toggle('active', b.dataset.visao === modo);
   });
   if (btnEl) btnEl.classList.add('active');
+
+  if (renderModoMinimoComemorativo_()) return;
 
   document.getElementById('cardJogosConcursos')?.classList.toggle('hidden', modo === 'rodadas');
   document.getElementById('cardRodadas')?.classList.toggle('hidden', modo === 'jogos');
@@ -759,6 +972,7 @@ function obterMapaIdsGrupoPorRodada_() {
 }
 
 function renderJogosPorConcurso() {
+  if (renderModoMinimoComemorativo_()) return;
   const container = document.getElementById('listaJogosPorConcurso');
   if (!container) return;
 
@@ -1011,6 +1225,7 @@ function montarBlocoJogosConferencia(rodadaOuGrupo) {
 }
 
 function renderRodadas() {
+  if (renderModoMinimoComemorativo_()) return;
   const container = document.getElementById('listaRodadas');
   if (!container) return;
   if (state.rodadas.length === 0) {
@@ -1178,7 +1393,12 @@ function calcularDadosResumoPivot_() {
 
     let infoMes = mapaRodadaMes[p.id_rodada];
     if (!infoMes) {
-      if (String(p.id_rodada || '').startsWith('COTA_FIXA_')) {
+      if (typeof ehParticipacaoDebitoRetroativo_ === 'function' && ehParticipacaoDebitoRetroativo_(p)) {
+        const infoR = typeof parsearInfoDebitoRetroativo_ === 'function'
+          ? parsearInfoDebitoRetroativo_(p)
+          : { data: '', descricao: 'Débito retroativo' };
+        infoMes = infoR.data ? extrairChaveMes(infoR.data) : { key: '0000-00', label: 'Anterior' };
+      } else if (String(p.id_rodada || '').startsWith('COTA_FIXA_')) {
         const bAtual = typeof obterBolaoAtivoLocal === 'function' ? obterBolaoAtivoLocal() : null;
         const dataRef = (bAtual && bAtual.data_criacao) || p.data_pagamento || new Date().toISOString();
         infoMes = extrairChaveMes(dataRef);
@@ -1312,68 +1532,9 @@ function calcularDadosResumoPivot_() {
 // Mantido como no-op para compatibilidade com chamadas legadas
 function popularFiltroMesesResumo() {}
 
-function renderResumoDepositos_(geralDepositado, geralCreditoDisp) {
+function renderResumoDepositos_() {
   const card = document.getElementById('cardResumoDepositos');
-  const badge = document.getElementById('resumoDepositosTotalBadge');
-  const listaEl = document.getElementById('listaResumoDepositos');
-  if (!card || !listaEl) return;
-
-  if (badge) {
-    badge.textContent = geralCreditoDisp > 0
-      ? `${formatBRL(geralDepositado)} • Créd. ${formatBRL(geralCreditoDisp)}`
-      : formatBRL(geralDepositado);
-  }
-
-  const historico = Array.isArray(state.historicoDepositos) ? state.historicoDepositos : [];
-
-  if (historico.length > 0) {
-    card.classList.remove('hidden');
-    const filtrados = state.filtroResumoDepositos === 'ativos'
-      ? historico.filter(d => String(d.status || 'ATIVO').toUpperCase() !== 'EXCLUIDO')
-      : historico;
-
-    if (filtrados.length === 0) {
-      listaEl.innerHTML = '<div class="muted">Nenhum depósito ativo neste filtro. Troque para <strong>Todos</strong> para ver o histórico completo.</div>';
-      return;
-    }
-
-    listaEl.innerHTML = `<div style="max-height:420px; overflow-y:auto;">` +
-      filtrados.map(d => montarCardDepositoItemHtml_(d, true)).join('') +
-      `</div>`;
-    return;
-  }
-
-  // Fallback caso o GAS ainda esteja na versão anterior sem historicoDepositos
-  const itens = [];
-  (Array.isArray(state.creditos) ? state.creditos : []).forEach(c => {
-    const orig = parseValorMembro_(c.valor_original);
-    const disp = parseValorMembro_(c.valor_disponivel);
-    if (orig <= 0) return;
-    const link = String(c.link_comprovante || '').trim();
-    const docHtml = link ? `<a href="${link}" target="_blank" rel="noopener noreferrer" title="Ver comprovante" class="doc-link">📄</a>` : '';
-    itens.push(`
-      <div class="list-item row-between">
-        <div>
-          <strong>${escapeHtml(c.nome_usuario || c.id_usuario || 'Participante')}</strong>
-          <div style="color:#34d399; font-weight:700; margin-top:2px;">${formatBRL(orig)}</div>
-          <div class="muted">${escapeHtml(c.observacao || 'Crédito antecipado')} • ${escapeHtml(c.data_hora || '-')}</div>
-        </div>
-        <div class="toolbar-inline" style="gap:6px;">
-          ${docHtml}
-          <span class="badge ${disp > 0 ? 'badge-green' : 'badge-blue'}">${disp > 0 ? 'Créd. ' + formatBRL(disp) : 'Usado'}</span>
-        </div>
-      </div>
-    `);
-  });
-
-  if (itens.length === 0) {
-    card.classList.add('hidden');
-    listaEl.innerHTML = '';
-    return;
-  }
-
-  card.classList.remove('hidden');
-  listaEl.innerHTML = `<div style="max-height:340px; overflow-y:auto;">` + itens.join('') + `</div>`;
+  if (card) card.classList.add('hidden');
 }
 
 function renderResumoMensal() {
@@ -1573,17 +1734,17 @@ function obterRankingHistoricoConsolidado() {
 
 function renderRankings() {
   const elAtual = document.getElementById('rankingAtual');
-  const elHist = document.getElementById('rankingHistorico');
   const btnCobrar = document.getElementById('btnCobrarDevedoresPush');
+  const btnRetro = document.getElementById('btnAbrirDebitoRetroativo');
   const fbCobrar = document.getElementById('feedbackCobrarDevedores');
-  if (!elAtual || !elHist) return;
+  if (!elAtual) return;
 
   const devedores = obterDevedoresAtuaisConsolidados();
-  const historico = obterRankingHistoricoConsolidado();
-
+  const isAdmin = usuarioEhAdminNoBolao();
   const temDevedores = devedores.length > 0;
-  const mostrarBtnCobrar = usuarioEhAdminNoBolao() && temDevedores;
-  if (btnCobrar) btnCobrar.classList.toggle('hidden', !mostrarBtnCobrar);
+
+  if (btnRetro) btnRetro.classList.toggle('hidden', !isAdmin);
+  if (btnCobrar) btnCobrar.classList.toggle('hidden', !(isAdmin && temDevedores));
   if (fbCobrar && !temDevedores) fbCobrar.innerHTML = '';
 
   if (!temDevedores) {
@@ -1593,20 +1754,9 @@ function renderRankings() {
       <div class="list-item row-between">
         <div>
           <strong>#${i + 1} ${escapeHtml(d.nome)}</strong>
-          <div class="muted">${d.rodadas_pendentes} concurso(s)</div>
+          <div class="muted">${d.rodadas_pendentes} pendência(s)</div>
         </div>
         <span class="badge badge-red">${formatBRL(d.divida_atual)}</span>
-      </div>
-    `).join('');
-  }
-
-  if (historico.length === 0) {
-    elHist.innerHTML = `<p class="muted">Sem registros.</p>`;
-  } else {
-    elHist.innerHTML = historico.map((d, i) => `
-      <div class="list-item row-between">
-        <div><strong>#${i + 1} ${escapeHtml(d.nome)}</strong></div>
-        <span class="badge badge-blue">${formatBRL(d.historico_dividas_geradas)}</span>
       </div>
     `).join('');
   }
@@ -1803,12 +1953,18 @@ function renderMinhasTransferencias() {
           ? `<button class="btn-primary btn-sm" onclick="irParaPagarParticipacao('${p.id_participacao}')">Pagar</button>`
           : `<span class="muted">-</span>`);
 
-    const dataExib = p.data_pagamento || (rodada ? (rodada.data_bilhete || rodada.data_criacao) : '-');
-    const tituloRodada = rodada
-      ? escapeHtml(typeof obterTituloPadraoRodada_ === 'function' ? obterTituloPadraoRodada_(rodada) : rodada.descricao)
-      : (String(p.id_rodada || '').startsWith('COTA_FIXA_')
-          ? escapeHtml(`Cota Fixa (${String(p.fracao_cota || 1).replace('.', ',')} cota${Number(p.fracao_cota) === 1 ? '' : 's'})`)
-          : escapeHtml(p.id_rodada));
+    const ehRetro = typeof ehParticipacaoDebitoRetroativo_ === 'function' && ehParticipacaoDebitoRetroativo_(p);
+    const infoRetro = ehRetro && typeof parsearInfoDebitoRetroativo_ === 'function'
+      ? parsearInfoDebitoRetroativo_(p)
+      : null;
+    const dataExib = p.data_pagamento || (infoRetro && infoRetro.data) || (rodada ? (rodada.data_bilhete || rodada.data_criacao) : '-');
+    const tituloRodada = ehRetro
+      ? `<span class="badge-retro">Retroativo</span> ${escapeHtml((infoRetro && infoRetro.descricao) || 'Débito retroativo')}`
+      : (rodada
+          ? escapeHtml(typeof obterTituloPadraoRodada_ === 'function' ? obterTituloPadraoRodada_(rodada) : rodada.descricao)
+          : (String(p.id_rodada || '').startsWith('COTA_FIXA_')
+              ? escapeHtml(`Cota Fixa (${String(p.fracao_cota || 1).replace('.', ',')} cota${Number(p.fracao_cota) === 1 ? '' : 's'})`)
+              : escapeHtml(p.id_rodada)));
 
     return `
       <tr>

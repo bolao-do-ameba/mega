@@ -53,6 +53,13 @@ async function abrirCadastroJogos() {
 
   card.classList.remove('hidden');
   renderAdminFormRodada();
+  const concAlvoComem = typeof obterConcursoAlvoBolao_ === 'function' ? obterConcursoAlvoBolao_() : '';
+  if (concAlvoComem) {
+    const inpIni = document.getElementById('rodadaConcurso');
+    const inpFim = document.getElementById('rodadaConcursoFim');
+    if (inpIni && !String(inpIni.value || '').trim()) inpIni.value = concAlvoComem;
+    if (inpFim && !String(inpFim.value || '').trim()) inpFim.value = concAlvoComem;
+  }
   renderJogosBuilder('novo');
   if (typeof atualizarPreviewIntervaloConcursos === 'function') {
     atualizarPreviewIntervaloConcursos();
@@ -865,6 +872,7 @@ async function decidirSolicitacaoAdmin(idEncoded, decisao) {
 function aoTrocarTipoNovoBolao() {
   const tipo = String(document.getElementById('novoBolaoTipo')?.value || 'COMEMORATIVO').toUpperCase();
   document.getElementById('wrapNovoBolaoValorCota')?.classList.toggle('hidden', tipo !== 'COMEMORATIVO');
+  document.getElementById('wrapNovoBolaoConcursoAlvo')?.classList.toggle('hidden', tipo !== 'COMEMORATIVO');
   document.getElementById('wrapNovoBolaoValorJogo')?.classList.toggle('hidden', tipo !== 'FREQUENTE');
   if (tipo === 'FREQUENTE') {
     const inpJ = document.getElementById('novoBolaoValorJogoBase');
@@ -874,7 +882,7 @@ function aoTrocarTipoNovoBolao() {
 
 function abrirModalCriarBolao() {
   if (!usuarioEhSuperAdmin()) return;
-  ['novoBolaoNome', 'novoBolaoAdminTelefone', 'novoBolaoRecebedor', 'novoBolaoPix', 'novoBolaoPasta', 'novoBolaoValorCotaFixa']
+  ['novoBolaoNome', 'novoBolaoAdminTelefone', 'novoBolaoRecebedor', 'novoBolaoPix', 'novoBolaoPasta', 'novoBolaoValorCotaFixa', 'novoBolaoConcursoAlvo']
     .forEach(id => {
       const el = document.getElementById(id);
       if (el) el.value = '';
@@ -900,6 +908,9 @@ async function criarBolaoAdmin() {
   const valorCotaFixa = tipo === 'COMEMORATIVO'
     ? parseNumeroBR(document.getElementById('novoBolaoValorCotaFixa')?.value)
     : 0;
+  const concursoAlvo = tipo === 'COMEMORATIVO'
+    ? String(document.getElementById('novoBolaoConcursoAlvo')?.value || '').replace(/\D/g, '')
+    : '';
   const valorJogoBase = tipo === 'FREQUENTE'
     ? parseNumeroBR(document.getElementById('novoBolaoValorJogoBase')?.value || '6,00')
     : 0;
@@ -918,6 +929,7 @@ async function criarBolaoAdmin() {
     nome: document.getElementById('novoBolaoNome').value.trim(),
     tipo,
     valor_cota_fixa: valorCotaFixa,
+    concurso_alvo: concursoAlvo,
     valor_jogo_base: valorJogoBase,
     cor_tema: normalizarHexCor6(document.getElementById('novoBolaoCor').value, '#10b981'),
     admin_telefone: document.getElementById('novoBolaoAdminTelefone').value.trim(),
@@ -1026,10 +1038,12 @@ async function carregarBoloesAdmin(bolaoIdManterAberto) {
 function aoTrocarTipoEditBolao(idEnc) {
   const sel = document.getElementById('editBolaoTipo_' + idEnc);
   const wrapCota = document.getElementById('wrapEditBolaoValorCota_' + idEnc);
+  const wrapConc = document.getElementById('wrapEditBolaoConcursoAlvo_' + idEnc);
   const wrapJogo = document.getElementById('wrapEditBolaoValorJogo_' + idEnc);
   if (!sel) return;
   const tipo = String(sel.value || '').toUpperCase();
   if (wrapCota) wrapCota.classList.toggle('hidden', tipo !== 'COMEMORATIVO');
+  if (wrapConc) wrapConc.classList.toggle('hidden', tipo !== 'COMEMORATIVO');
   if (wrapJogo) wrapJogo.classList.toggle('hidden', tipo !== 'FREQUENTE');
   if (tipo === 'FREQUENTE') {
     const inpJ = document.getElementById('editBolaoValorJogo_' + idEnc);
@@ -1059,17 +1073,21 @@ function renderBoloesAdmin(bolaoIdManterAberto) {
     const ehComemorativo = String(b.tipo || 'FREQUENTE').toUpperCase() === 'COMEMORATIVO';
     const valorCotaFixa = parseNumeroBR(b.valor_cota_fixa);
     const valorCotaStr = valorCotaFixa > 0 ? valorCotaFixa.toFixed(2).replace('.', ',') : '';
+    const concursoAlvoStr = ehComemorativo ? String(b.concurso_alvo || '').replace(/\D/g, '') : '';
     const valorJogoRaw = parseNumeroBR(b.valor_jogo_base);
     const valorJogoBase = valorJogoRaw > 0 ? valorJogoRaw : (!ehComemorativo ? 6 : 0);
     const valorJogoStr = valorJogoBase > 0 ? valorJogoBase.toFixed(2).replace('.', ',') : '6,00';
     const linkConvite = montarLinkConvitePorCodigo(b.codigo_convite);
 
     const badgeAtual = isAtual ? `<span class="badge badge-blue">ATUAL</span>` : '';
+    const badgeConcursoAlvo = (ehComemorativo && concursoAlvoStr)
+      ? `<span class="valor-jogo-pill">Conc. ${escapeHtml(concursoAlvoStr)}</span>`
+      : '';
     const badgeCota = (ehComemorativo && valorCotaFixa > 0)
-      ? `<span class="cota-fixa-pill">Cota ${formatBRL(valorCotaFixa)}</span>`
+      ? `<span class="cota-fixa-pill">Cota ${formatBRL(valorCotaFixa)}</span>${badgeConcursoAlvo}`
       : (!ehComemorativo && valorJogoBase > 0
           ? `<span class="valor-jogo-pill">Jogo ${formatBRL(valorJogoBase)}</span>`
-          : '');
+          : badgeConcursoAlvo);
     const badgeStatus = `<span class="badge ${statusUpper === 'ATIVO' ? 'badge-green' : 'badge-amber'}">${escapeHtml(statusUpper)}</span>`;
 
     return `
@@ -1099,6 +1117,10 @@ function renderBoloesAdmin(bolaoIdManterAberto) {
             <div id="wrapEditBolaoValorCota_${idEnc}" class="${ehComemorativo ? '' : 'hidden'}">
               <label>Valor da Cota Fixa (R$)</label>
               <input id="editBolaoValorCota_${idEnc}" type="text" inputmode="decimal" placeholder="Ex: 20,00" value="${escapeHtml(valorCotaStr)}" />
+            </div>
+            <div id="wrapEditBolaoConcursoAlvo_${idEnc}" class="${ehComemorativo ? '' : 'hidden'}">
+              <label>Concurso Único (Mega-Sena)</label>
+              <input id="editBolaoConcursoAlvo_${idEnc}" type="number" inputmode="numeric" min="1" placeholder="Ex: 2955" value="${escapeHtml(concursoAlvoStr)}" />
             </div>
             <div id="wrapEditBolaoValorJogo_${idEnc}" class="${!ehComemorativo ? '' : 'hidden'}">
               <label>Valor do Jogo 6 dez. (R$)</label>
@@ -1184,6 +1206,9 @@ async function salvarEdicaoBolaoAdmin(idEncoded) {
     const valorCotaFixa = tipo === 'COMEMORATIVO'
       ? parseNumeroBR(document.getElementById('editBolaoValorCota_' + idEncoded)?.value)
       : 0;
+    const concursoAlvo = tipo === 'COMEMORATIVO'
+      ? String(document.getElementById('editBolaoConcursoAlvo_' + idEncoded)?.value || '').replace(/\D/g, '')
+      : '';
     const valorJogoBase = tipo === 'FREQUENTE'
       ? parseNumeroBR(document.getElementById('editBolaoValorJogo_' + idEncoded)?.value || '6,00')
       : 0;
@@ -1221,6 +1246,7 @@ async function salvarEdicaoBolaoAdmin(idEncoded) {
       nome,
       tipo,
       valor_cota_fixa: valorCotaFixa,
+      concurso_alvo: concursoAlvo,
       valor_jogo_base: valorJogoBase,
       cor_tema: corTema,
       recebedor_nome: recebedor,
@@ -1258,8 +1284,11 @@ async function salvarEdicaoBolaoAdmin(idEncoded) {
       return;
     }
 
+    const extraConc = (tipo === 'COMEMORATIVO' && concursoAlvo)
+      ? ` Concurso único: <strong>${escapeHtml(concursoAlvo)}</strong>.`
+      : '';
     const extraCota = (tipo === 'COMEMORATIVO' && valorCotaFixa > 0)
-      ? ` Cota fixa definida em <strong>${formatBRL(valorCotaFixa)}</strong>.`
+      ? ` Cota fixa definida em <strong>${formatBRL(valorCotaFixa)}</strong>.${extraConc}`
       : (tipo === 'FREQUENTE' && valorJogoBase > 0
           ? ` Valor do jogo (6 dez.) definido em <strong>${formatBRL(valorJogoBase)}</strong>.`
           : '');
@@ -2751,5 +2780,174 @@ async function confirmarRepetirConcurso() {
       btn.textContent = '🔁 Repetir e Salvar';
     }
     recalcularModalRepetirConcurso(false);
+  }
+}
+
+// =========================================================================
+// DÉBITO RETROATIVO POR USUÁRIO (ADMIN)
+// =========================================================================
+function abrirModalDebitoRetroativo() {
+  if (!usuarioEhAdminNoBolao()) return;
+  const modal = document.getElementById('debitoRetroativoModal');
+  const sel = document.getElementById('retroDebUsuarioSelect');
+  const sub = document.getElementById('retroDebBolaoSub');
+  if (!modal || !sel) return;
+
+  const bolao = typeof obterBolaoAtivoLocal === 'function' ? obterBolaoAtivoLocal() : null;
+  if (sub) {
+    sub.textContent = bolao
+      ? `Lançar pendência anterior em "${bolao.nome}"`
+      : 'Lançar pendência anterior aos concursos cadastrados';
+  }
+
+  const usuariosOrdenados = [...(state.usuarios || [])].sort((a, b) =>
+    String(a.nome || '').localeCompare(String(b.nome || ''))
+  );
+  if (usuariosOrdenados.length === 0) {
+    sel.innerHTML = '<option value="">Nenhum participante neste bolão</option>';
+  } else {
+    sel.innerHTML = usuariosOrdenados.map(u =>
+      `<option value="${escapeHtml(u.id_usuario)}">${escapeHtml(u.nome || u.id_usuario)}</option>`
+    ).join('');
+  }
+
+  const inpVal = document.getElementById('retroDebValor');
+  const inpData = document.getElementById('retroDebData');
+  const inpDesc = document.getElementById('retroDebDescricao');
+  const fb = document.getElementById('retroDebFeedback');
+  if (inpVal) inpVal.value = '';
+  if (inpData) inpData.value = '';
+  if (inpDesc) inpDesc.value = '';
+  if (fb) fb.innerHTML = '';
+
+  renderListaDebitosRetroativosModal();
+  modal.classList.remove('hidden');
+}
+
+function fecharModalDebitoRetroativo() {
+  document.getElementById('debitoRetroativoModal')?.classList.add('hidden');
+}
+
+function renderListaDebitosRetroativosModal() {
+  const wrap = document.getElementById('retroDebListaWrap');
+  const listaEl = document.getElementById('listaDebitosRetroativosModal');
+  if (!wrap || !listaEl) return;
+
+  const retros = (state.participacoes || []).filter(p =>
+    typeof ehParticipacaoDebitoRetroativo_ === 'function' && ehParticipacaoDebitoRetroativo_(p)
+  );
+
+  if (retros.length === 0) {
+    wrap.classList.add('hidden');
+    listaEl.innerHTML = '';
+    return;
+  }
+
+  wrap.classList.remove('hidden');
+  listaEl.innerHTML = retros.map(p => {
+    const info = typeof parsearInfoDebitoRetroativo_ === 'function'
+      ? parsearInfoDebitoRetroativo_(p)
+      : { data: '', descricao: 'Débito retroativo' };
+    const dev = parseNumeroBR(p.valor_devido);
+    const pag = parseNumeroBR(p.valor_pago);
+    const sal = Math.max(0, Number((dev - pag).toFixed(2)));
+    const badge = sal <= 0
+      ? '<span class="badge badge-green">PAGO</span>'
+      : (pag > 0 ? `<span class="badge badge-amber">Falta ${formatBRL(sal)}</span>` : `<span class="badge badge-red">Falta ${formatBRL(sal)}</span>`);
+    const dataTxt = info.data ? ` • ${escapeHtml(info.data)}` : '';
+    return `
+      <div class="retro-deb-item">
+        <div style="min-width:0; flex:1;">
+          <strong>${escapeHtml(p.nome_usuario || p.id_usuario)}</strong>
+          <div class="muted" style="font-size:0.78rem;">${escapeHtml(info.descricao)}${dataTxt}</div>
+          <div class="muted" style="font-size:0.76rem;">Devido: <strong>${formatBRL(dev)}</strong> • Pago: <strong style="color:#34d399;">${formatBRL(pag)}</strong></div>
+        </div>
+        <div class="toolbar-inline" style="gap:6px;">
+          ${badge}
+          <button type="button" class="btn-danger icon-action-btn" title="Excluir débito retroativo" onclick="excluirDebitoRetroativoAdmin('${escapeHtml(p.id_participacao)}')">🗑️</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+async function salvarDebitoRetroativoAdmin() {
+  if (!usuarioEhAdminNoBolao()) return;
+
+  const idUsuarioAlvo = String(document.getElementById('retroDebUsuarioSelect')?.value || '').trim();
+  const valor = parseNumeroBR(document.getElementById('retroDebValor')?.value);
+  const dataIso = String(document.getElementById('retroDebData')?.value || '').trim();
+  const dataReferencia = dataIso && typeof dataISOParaBR_ === 'function' ? dataISOParaBR_(dataIso) : dataIso;
+  const descricao = String(document.getElementById('retroDebDescricao')?.value || '').trim() || 'Débito retroativo';
+
+  if (!idUsuarioAlvo) {
+    showMsg('retroDebFeedback', 'Selecione o participante.', 'err');
+    return;
+  }
+  if (valor <= 0) {
+    showMsg('retroDebFeedback', 'Informe um valor maior que R$ 0,00.', 'err');
+    return;
+  }
+
+  const btn = document.getElementById('btnSalvarDebitoRetroativo');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Lançando...';
+  }
+  showMsg('retroDebFeedback', '⏳ Registrando débito retroativo...', 'warn');
+
+  try {
+    const res = await apiPost({
+      action: 'criarDebitoRetroativo',
+      bolao_id: state.bolaoId,
+      id_usuario_alvo: idUsuarioAlvo,
+      valor,
+      data_referencia: dataReferencia,
+      descricao
+    });
+    if (!res || !res.success) {
+      throw new Error((res && res.message) || 'Erro ao lançar débito retroativo.');
+    }
+
+    const inpVal = document.getElementById('retroDebValor');
+    const inpDesc = document.getElementById('retroDebDescricao');
+    if (inpVal) inpVal.value = '';
+    if (inpDesc) inpDesc.value = '';
+
+    await carregarDashboard({ forcarNova: true });
+    renderListaDebitosRetroativosModal();
+    showMsg('retroDebFeedback', `✅ ${escapeHtml(res.message || 'Débito retroativo lançado com sucesso!')}`, 'ok');
+  } catch (err) {
+    showMsg('retroDebFeedback', `❌ ${escapeHtml(err && err.message ? err.message : String(err))}`, 'err');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Lançar Débito';
+    }
+  }
+}
+
+async function excluirDebitoRetroativoAdmin(idParticipacao) {
+  if (!usuarioEhAdminNoBolao()) return;
+  const idPart = String(idParticipacao || '').trim();
+  if (!idPart) return;
+  if (!confirm('Excluir este débito retroativo e recalcular o saldo do participante?')) return;
+
+  showMsg('retroDebFeedback', '⏳ Excluindo débito retroativo...', 'warn');
+  try {
+    const res = await apiPost({
+      action: 'excluirDebitoRetroativo',
+      bolao_id: state.bolaoId,
+      id_participacao: idPart
+    });
+    if (!res || !res.success) {
+      throw new Error((res && res.message) || 'Erro ao excluir débito retroativo.');
+    }
+
+    await carregarDashboard({ forcarNova: true });
+    renderListaDebitosRetroativosModal();
+    showMsg('retroDebFeedback', `✅ ${escapeHtml(res.message || 'Débito retroativo excluído!')}`, 'ok');
+  } catch (err) {
+    showMsg('retroDebFeedback', `❌ ${escapeHtml(err && err.message ? err.message : String(err))}`, 'err');
   }
 }

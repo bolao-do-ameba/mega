@@ -757,10 +757,42 @@ function obterValorCotaFixaBolao_(bolaoObj) {
   return isNaN(num) || num <= 0 ? 0 : Number(num.toFixed(2));
 }
 
+function bolaoEhComemorativo_(bolaoObj) {
+  const b = bolaoObj || obterBolaoAtivoLocal();
+  if (!b) return false;
+  return String(b.tipo || '').trim().toUpperCase() === 'COMEMORATIVO';
+}
+
 function bolaoEhComemorativoFixo_(bolaoObj) {
   const b = bolaoObj || obterBolaoAtivoLocal();
   if (!b) return false;
-  return String(b.tipo || '').trim().toUpperCase() === 'COMEMORATIVO' && obterValorCotaFixaBolao_(b) > 0;
+  return bolaoEhComemorativo_(b) && obterValorCotaFixaBolao_(b) > 0;
+}
+
+function obterConcursoAlvoBolao_(bolaoObj) {
+  const b = bolaoObj || obterBolaoAtivoLocal();
+  if (!b || !bolaoEhComemorativo_(b)) return '';
+  const digits = String(b.concurso_alvo || '').replace(/\D/g, '');
+  const num = parseInt(digits, 10);
+  return (!isNaN(num) && num > 0) ? String(num) : '';
+}
+
+function ehParticipacaoDebitoRetroativo_(p) {
+  if (!p) return false;
+  const idPart = String(p.id_participacao || '').trim().toUpperCase();
+  const idRod = String(p.id_rodada || '').trim().toUpperCase();
+  return idPart.startsWith('RETRO_') || idRod.startsWith('RETRO|') || idRod.startsWith('RETRO_');
+}
+
+function parsearInfoDebitoRetroativo_(p) {
+  const raw = String((p && p.id_rodada) || '').trim();
+  if (raw.toUpperCase().startsWith('RETRO|')) {
+    const partes = raw.split('|');
+    const data = String(partes[1] || '').trim();
+    const descricao = partes.slice(2).join('|').trim() || 'Débito retroativo';
+    return { data, descricao };
+  }
+  return { data: '', descricao: 'Débito retroativo' };
 }
 
 function obterValorJogoBaseBolao_(bolaoObj) {
@@ -886,10 +918,21 @@ function usuarioEhAdminNoBolao() {
   ));
 }
 
+function atualizarOffsetMenuFixo_() {
+  const hdr = document.getElementById('appHeader');
+  if (!hdr || hdr.classList.contains('hidden')) return;
+  const altura = Math.ceil(hdr.getBoundingClientRect().height || 0);
+  if (altura > 0) {
+    document.documentElement.style.setProperty('--header-sticky-offset', altura + 'px');
+  }
+}
+
 function atualizarVisibilidadeTopoPorAba(tabId) {
   const aba = tabId || state.abaAtual || 'tabInicio';
+  const bolao = obterBolaoAtivoLocal();
+  const ehComem = bolaoEhComemorativo_(bolao);
   const mostrarCarrossel = ABAS_COM_CARROSSEL_COMPACTO.has(aba);
-  const mostrarResultado = ABAS_COM_RESULTADO.has(aba);
+  const mostrarResultado = ABAS_COM_RESULTADO.has(aba) && !ehComem;
 
   const bannerMega = document.getElementById('cardUltimoResultado');
   if (bannerMega) {
@@ -909,10 +952,11 @@ function atualizarVisibilidadeTopoPorAba(tabId) {
   });
 
   const brandTitle = document.getElementById('headerBrandTitle');
-  const bolao = obterBolaoAtivoLocal();
   if (brandTitle) {
     brandTitle.textContent = (aba === 'tabInicio' || !bolao) ? 'Bolão do Ameba' : bolao.nome;
   }
+
+  atualizarOffsetMenuFixo_();
 }
 
 function renderizarCarrosselCompactoBoloes() {
@@ -1502,6 +1546,7 @@ function atualizarBadgesEPermissoes() {
   }
   document.getElementById('adminBuscaResultadoWrap')?.classList.toggle('hidden', !isAdmin);
   document.getElementById('tourAdminGuideCard')?.classList.toggle('hidden', !isAdmin);
+  document.getElementById('btnAbrirDebitoRetroativo')?.classList.toggle('hidden', !isAdmin);
   document.getElementById('btnAbrirModalCriarBolao')?.classList.toggle('hidden', !ehSuper);
   document.getElementById('cardConfigPushOneSignal')?.classList.toggle('hidden', !ehSuper);
 }
@@ -1515,8 +1560,14 @@ window.addEventListener('DOMContentLoaded', async () => {
   if (hdrEl && qNavEl && typeof MutationObserver === 'function') {
     new MutationObserver(() => {
       qNavEl.classList.toggle('hidden', hdrEl.classList.contains('hidden'));
+      atualizarOffsetMenuFixo_();
     }).observe(hdrEl, { attributes: true, attributeFilter: ['class'] });
   }
+  if (hdrEl && typeof ResizeObserver === 'function') {
+    new ResizeObserver(() => atualizarOffsetMenuFixo_()).observe(hdrEl);
+  }
+  window.addEventListener('resize', atualizarOffsetMenuFixo_, { passive: true });
+  window.addEventListener('orientationchange', () => setTimeout(atualizarOffsetMenuFixo_, 120), { passive: true });
 
   const track = document.getElementById('boloesCarouselTrack');
   if (track) {
@@ -1747,6 +1798,7 @@ function entrarNoApp() {
   document.getElementById('appHeader').classList.remove('hidden');
   document.getElementById('topQuickNav')?.classList.remove('hidden');
   document.getElementById('mainApp').classList.remove('hidden');
+  atualizarOffsetMenuFixo_();
 
   document.getElementById('userNameTop').textContent = state.user.nome;
   atualizarBadgesEPermissoes();
@@ -1853,6 +1905,7 @@ async function carregarDashboard(opcoes) {
         if (bItem) {
           if (res.bolaoAtual.valor_cota_fixa !== undefined) bItem.valor_cota_fixa = res.bolaoAtual.valor_cota_fixa;
           if (res.bolaoAtual.valor_jogo_base !== undefined) bItem.valor_jogo_base = res.bolaoAtual.valor_jogo_base;
+          if (res.bolaoAtual.concurso_alvo !== undefined) bItem.concurso_alvo = res.bolaoAtual.concurso_alvo;
           if (res.bolaoAtual.data_criacao !== undefined) bItem.data_criacao = res.bolaoAtual.data_criacao;
           if (res.bolaoAtual.minha_cota !== undefined) bItem.minha_cota = res.bolaoAtual.minha_cota;
         }
@@ -1866,6 +1919,7 @@ async function carregarDashboard(opcoes) {
 
       atualizarBadgesEPermissoes();
       atualizarIdentidadeBolao();
+      atualizarVisibilidadeTopoPorAba(state.abaAtual);
       aplicarConfigPixNaInterface();
 
       if (typeof renderUltimoResultado === 'function') renderUltimoResultado();
