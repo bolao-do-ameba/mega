@@ -265,7 +265,7 @@ header {
   scroll-snap-type: x mandatory;
   scroll-behavior: smooth;
   -webkit-overflow-scrolling: touch;
-  touch-action: pan-x pan-y;
+  touch-action: pan-x pan-y pinch-zoom;
   overscroll-behavior-x: contain;
   padding: 8px 6vw 14px;
   margin: 0 -16px;
@@ -862,13 +862,13 @@ details.bolao-config-accordion {
 table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
 th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
 th { color: var(--muted); font-size: 0.76rem; text-transform: uppercase; }
-.table-wrap { overflow-x: auto; touch-action: pan-x pan-y; max-width: 100%; }
+.table-wrap { overflow-x: auto; touch-action: pan-x pan-y pinch-zoom; max-width: 100%; }
 
 .table-scroll-y {
   max-height: 460px;
   overflow-y: auto;
   overflow-x: auto;
-  touch-action: pan-x pan-y;
+  touch-action: pan-x pan-y pinch-zoom;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: #0f172a;
@@ -1207,7 +1207,7 @@ pre {
   position: relative;
   max-height: 460px;
   overflow: auto;
-  touch-action: pan-x pan-y;
+  touch-action: pan-x pan-y pinch-zoom;
   -webkit-overflow-scrolling: touch;
 }
 .pivot-table {
@@ -1464,7 +1464,7 @@ pre {
   scroll-snap-type: x proximity;
   scroll-behavior: smooth;
   -webkit-overflow-scrolling: touch;
-  touch-action: pan-x pan-y;
+  touch-action: pan-x pan-y pinch-zoom;
   overscroll-behavior-x: contain;
   padding: 2px 2px 6px;
   scrollbar-width: none;
@@ -2165,4 +2165,62 @@ details.bolao-config-accordion .concurso-chevron {
   font-weight: 700;
   color: #e2e8f0;
   letter-spacing: 0.03em;
+}
+
+/* =========================================================================
+   ATUALIZAÇÃO v20 — TABELA RESUMO COMPACTA NO CELULAR + ZOOM LIBERADO
+   ========================================================================= */
+@media (max-width: 640px) {
+  .pivot-table {
+    font-size: 0.68rem;
+  }
+  .pivot-table th,
+  .pivot-table td {
+    padding: 5px 5px;
+  }
+  .pivot-table thead th {
+    font-size: 0.62rem;
+    padding: 6px 5px;
+  }
+  .pivot-table th.col-membro,
+  .pivot-table td.col-membro {
+    min-width: 78px;
+    max-width: 98px;
+    padding-left: 6px;
+    padding-right: 5px;
+  }
+  .pivot-table th.col-total,
+  .pivot-table td.col-total {
+    min-width: 64px;
+    max-width: 80px;
+    padding-left: 5px;
+    padding-right: 6px;
+    font-size: 0.68rem;
+  }
+  .pivot-table th.col-deposito,
+  .pivot-table td.col-deposito {
+    min-width: 64px;
+  }
+  .pivot-table td.pivot-flow-cell {
+    padding: 4px 5px;
+  }
+  .pivot-line-out,
+  .pivot-line-in {
+    font-size: 0.65rem;
+    line-height: 1.22;
+    letter-spacing: -0.02em;
+  }
+  .pivot-line-out {
+    padding-bottom: 2px;
+  }
+  .pivot-line-in {
+    padding-top: 2px;
+  }
+  .pivot-cell-sub,
+  .pivot-cota-tag {
+    font-size: 0.56rem;
+  }
+  .pivot-cota-tag {
+    margin-left: 2px;
+  }
 }
