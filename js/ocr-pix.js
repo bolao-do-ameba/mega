@@ -496,6 +496,31 @@ function analisarTextoComprovantePix_(textoBruto) {
 async function processarComprovante(event) {
   const file = event && event.target && event.target.files ? event.target.files[0] : null;
   if (!file) return;
+  await processarComprovanteArquivo_(file, null);
+}
+
+function verificarTxIdJaRegistradoLocal_(txId) {
+  const limpo = String(txId || '').trim().toUpperCase().replace(/_P\d+$/, '').replace(/_CRED$/, '');
+  if (!limpo) return false;
+  const dupHist = (Array.isArray(state.historicoDepositos) ? state.historicoDepositos : []).some(d => {
+    if (String(d.status || 'ATIVO').toUpperCase() === 'EXCLUIDO') return false;
+    const cur = String(d.id_transacao || '').trim().toUpperCase().replace(/_P\d+$/, '').replace(/_CRED$/, '');
+    return Boolean(cur && cur === limpo);
+  });
+  if (dupHist) return true;
+  const dupComp = (Array.isArray(state.comprovantes) ? state.comprovantes : []).some(c => {
+    const cur = String(c.id_transacao || '').trim().toUpperCase().replace(/_P\d+$/, '').replace(/_CRED$/, '');
+    return Boolean(cur && cur === limpo);
+  });
+  if (dupComp) return true;
+  return (Array.isArray(state.creditos) ? state.creditos : []).some(c => {
+    const cur = String(c.id_transacao || '').trim().toUpperCase().replace(/_P\d+$/, '').replace(/_CRED$/, '');
+    return Boolean(cur && cur === limpo);
+  });
+}
+
+async function processarComprovanteArquivo_(file, metaOrigem) {
+  if (!file) return;
 
   if (file.size > 10 * 1024 * 1024) {
     showMsg('leitorResultado', 'Arquivo maior que 10 MB. Envie uma imagem ou PDF menor.', 'err');
@@ -512,12 +537,19 @@ async function processarComprovante(event) {
   const resEl = document.getElementById('leitorResultado');
   const sugBox = document.getElementById('boxSugestaoPosUpload');
 
+  const ehCompartilhado = Boolean(metaOrigem && metaOrigem.origem === 'compartilhar');
+  const ehColado = Boolean(metaOrigem && metaOrigem.origem === 'colar');
+
   if (resEl) resEl.innerHTML = '';
   if (confWrap) confWrap.classList.add('hidden');
   if (sugBox) { sugBox.innerHTML = ''; sugBox.classList.add('hidden'); }
   if (progWrap) progWrap.classList.remove('hidden');
   if (progBar) progBar.style.width = '10%';
-  if (progTxt) progTxt.textContent = 'Lendo comprovante localmente...';
+  if (progTxt) {
+    progTxt.textContent = ehCompartilhado
+      ? '📎 Lendo comprovante recebido do banco...'
+      : (ehColado ? '📋 Lendo comprovante colado...' : 'Lendo comprovante localmente...');
+  }
 
   try {
     const ehPdf = file.type === 'application/pdf' || String(file.name || '').toLowerCase().endsWith('.pdf');
@@ -564,10 +596,16 @@ async function processarComprovante(event) {
     }
     if (inpTx) inpTx.value = analise.txId || '';
 
+    const txJaRegistrado = analise.txId ? verificarTxIdJaRegistradoLocal_(analise.txId) : false;
+    const prefixoOrigem = ehCompartilhado ? '📎 Comprovante recebido do banco! ' : (ehColado ? '📋 Imagem colada! ' : '');
+
     if (infoEl) {
-      if (analise.valor !== null && analise.recebedorConfirmado) {
+      if (txJaRegistrado) {
+        infoEl.className = 'alert alert-err';
+        infoEl.innerHTML = `⛔ <strong>Comprovante duplicado detectado!</strong> O ID <code>${escapeHtml(analise.txId)}</code> já foi registrado anteriormente neste bolão.`;
+      } else if (analise.valor !== null && analise.recebedorConfirmado) {
         infoEl.className = 'alert alert-ok';
-        infoEl.innerHTML = `✅ Comprovante lido! Valor <strong>${formatBRL(analise.valor)}</strong> e recebedor confirmados.${analise.txId ? ` ID: <code>${escapeHtml(analise.txId)}</code>` : ''}`;
+        infoEl.innerHTML = `✅ ${prefixoOrigem}Valor <strong>${formatBRL(analise.valor)}</strong> e recebedor confirmados.${analise.txId ? ` ID: <code>${escapeHtml(analise.txId)}</code>` : ''}`;
       } else if (analise.valor !== null) {
         infoEl.className = 'alert alert-warn';
         infoEl.innerHTML = `⚠️ Valor lido: <strong>${formatBRL(analise.valor)}</strong>, mas o nome/chave do recebedor não foi confirmado automaticamente pelo OCR. Confira os dados abaixo antes de confirmar.`;
@@ -605,9 +643,10 @@ function atualizarPreviewSplitOcr() {
   }
 }
 
-async function confirmarPagamentoOcr() {
+async function confirmarPagamentoOcr(confirmarDuplicidade) {
   const valor = parseValorPixBR_(document.getElementById('ocrPagValor')?.value);
   const txId = String(document.getElementById('ocrPagTxId')?.value || '').trim().toUpperCase();
+  const forcarDup = confirmarDuplicidade === true;
 
   if (valor <= 0) {
     showMsg('leitorResultado', 'Informe um valor maior que R$ 0,00.', 'err');
@@ -646,12 +685,29 @@ async function confirmarPagamentoOcr() {
       valor_pago: valor,
       metodo: 'OCR',
       id_transacao: txId,
+      confirmar_duplicidade: forcarDup,
       arquivo_base64,
       arquivo_nome,
       arquivo_mime
     });
 
     if (!res.success) {
+      if (res.code === 'POSSIVEL_DUPLICIDADE' && !forcarDup) {
+        const prosseguir = confirm(
+          '⚠️ Possível depósito duplicado!\n\n' +
+          (res.message || 'Já existe um depósito idêntico registrado hoje.') +
+          '\n\nDeseja registrar mesmo assim?'
+        );
+        if (prosseguir) {
+          if (btn) {
+            btn.disabled = false;
+            btn.textContent = 'Confirmar Lançamento';
+          }
+          return await confirmarPagamentoOcr(true);
+        }
+        showMsg('leitorResultado', '⚠️ Lançamento cancelado para evitar duplicidade.', 'warn');
+        return;
+      }
       showMsg('leitorResultado', escapeHtml(res.message || 'Não foi possível registrar o pagamento.'), 'err');
       return;
     }
@@ -683,13 +739,14 @@ function atualizarPreviewPagManual() {
   }
 }
 
-async function salvarPagamentoManualUsuario() {
+async function salvarPagamentoManualUsuario(confirmarDuplicidade) {
   const valor = parseValorPixBR_(document.getElementById('pagManualValor')?.value);
   const dataIso = String(document.getElementById('pagManualData')?.value || '').trim();
   const dataBR = typeof dataISOParaBR_ === 'function' ? dataISOParaBR_(dataIso) : dataIso;
   const observacao = String(document.getElementById('pagManualObs')?.value || '').trim();
   const fileInput = document.getElementById('pagManualArquivo');
   const file = fileInput && fileInput.files ? fileInput.files[0] : null;
+  const forcarDup = confirmarDuplicidade === true;
 
   if (valor <= 0) {
     showMsg('leitorResultado', 'Informe um valor maior que R$ 0,00.', 'err');
@@ -734,12 +791,29 @@ async function salvarPagamentoManualUsuario() {
       metodo: 'MANUAL_USUARIO',
       data_pagamento: dataBR,
       observacao,
+      confirmar_duplicidade: forcarDup,
       arquivo_base64,
       arquivo_nome,
       arquivo_mime
     });
 
     if (!res.success) {
+      if (res.code === 'POSSIVEL_DUPLICIDADE' && !forcarDup) {
+        const prosseguir = confirm(
+          '⚠️ Possível depósito duplicado!\n\n' +
+          (res.message || 'Já existe um depósito idêntico registrado nessa data.') +
+          '\n\nDeseja registrar mesmo assim?'
+        );
+        if (prosseguir) {
+          if (btn) {
+            btn.disabled = false;
+            btn.textContent = 'Salvar Pagamento / Crédito';
+          }
+          return await salvarPagamentoManualUsuario(true);
+        }
+        showMsg('leitorResultado', '⚠️ Lançamento cancelado para evitar duplicidade.', 'warn');
+        return;
+      }
       showMsg('leitorResultado', escapeHtml(res.message || 'Erro ao salvar lançamento.'), 'err');
       return;
     }
@@ -779,3 +853,76 @@ async function atualizarNomeComprovantePosUpload(novoNome) {
     alert('Erro ao atualizar nome: ' + (err.message || err));
   }
 }
+
+// =========================================================================
+// RECEBIMENTO DIRETO DO BANCO (WEB SHARE TARGET) & COLAR COMPROVANTE
+// =========================================================================
+async function consumirComprovanteCompartilhadoPendente_() {
+  const item = state.comprovanteCompartilhadoPendente;
+  if (!item) return;
+  state.comprovanteCompartilhadoPendente = null;
+
+  if (state.abaAtual !== 'tabPagar' && typeof trocarAba === 'function') {
+    trocarAba('tabPagar');
+  }
+  abrirLeitorCredito();
+
+  if (item.erro) {
+    showMsg('leitorResultado', escapeHtml(item.erro), 'warn');
+    return;
+  }
+
+  if (item.file) {
+    await processarComprovanteArquivo_(item.file, { ...(item.meta || {}), origem: 'compartilhar' });
+    return;
+  }
+
+  const textoCompartilhado = [item.meta && item.meta.title, item.meta && item.meta.text, item.meta && item.meta.url]
+    .filter(Boolean)
+    .join('\n')
+    .trim();
+
+  if (textoCompartilhado) {
+    const analise = analisarTextoComprovantePix_(textoCompartilhado);
+    const pre = document.getElementById('textoBrutoExtraido');
+    if (pre) pre.textContent = textoCompartilhado;
+    document.getElementById('detalhesTextoBruto')?.classList.remove('hidden');
+
+    if (analise.valor !== null) {
+      trocarModoLeitorPag('manual');
+      const manVal = document.getElementById('pagManualValor');
+      const manObs = document.getElementById('pagManualObs');
+      if (manVal) manVal.value = analise.valor.toFixed(2).replace('.', ',');
+      if (manObs) manObs.value = analise.txId ? `Pix compartilhado (ID ${analise.txId})` : 'Pix compartilhado do banco';
+      atualizarPreviewPagManual();
+      showMsg('leitorResultado', `📎 Texto compartilhado lido! Valor detectado: <strong>${formatBRL(analise.valor)}</strong>. Confira e salve abaixo.`, 'ok');
+    } else {
+      showMsg('leitorResultado', '📎 Texto compartilhado recebido sem imagem/PDF. Informe o valor manualmente ou anexe o arquivo.', 'warn');
+    }
+  }
+}
+
+window.addEventListener('paste', async (e) => {
+  if (!state.user || state.abaAtual !== 'tabPagar') return;
+  const dt = e.clipboardData;
+  if (!dt || !dt.items) return;
+
+  let fileColado = null;
+  for (let i = 0; i < dt.items.length; i++) {
+    const it = dt.items[i];
+    if (it.kind === 'file' && (it.type.startsWith('image/') || it.type === 'application/pdf')) {
+      fileColado = it.getAsFile();
+      if (fileColado) break;
+    }
+  }
+  if (!fileColado) return;
+
+  e.preventDefault();
+  const box = document.getElementById('boxLeitor');
+  if (!box || box.classList.contains('hidden')) {
+    abrirLeitorCredito();
+  } else {
+    trocarModoLeitorPag('ocr');
+  }
+  await processarComprovanteArquivo_(fileColado, { origem: 'colar' });
+});

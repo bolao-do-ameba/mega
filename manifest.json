@@ -5,5 +5,43 @@
   "scope": "./",
   "display": "standalone",
   "background_color": "#0b1320",
-  "theme_color": "#064e3b"
+  "theme_color": "#064e3b",
+  "icons": [
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "share_target": {
+    "action": "./share-comprovante",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url",
+      "files": [
+        {
+          "name": "comprovante",
+          "accept": [
+            "image/*",
+            "application/pdf",
+            ".png",
+            ".jpg",
+            ".jpeg",
+            ".webp",
+            ".pdf"
+          ]
+        }
+      ]
+    }
+  }
 }

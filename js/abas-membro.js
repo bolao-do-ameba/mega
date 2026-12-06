@@ -617,10 +617,24 @@ function montarCardDepositoItemHtml_(dep, mostrarNomeDono) {
 
 function trocarFiltroMeusDepositos(filtro, btnEl) {
   state.filtroMeusDepositos = filtro === 'ativos' ? 'ativos' : 'todos';
-  document.querySelectorAll('#boxMeusDepositos .pill-btn').forEach(b => {
+  document.querySelectorAll('#boxMeusDepositos .pill-btn[data-filtro]').forEach(b => {
     b.classList.toggle('active', b.dataset.filtro === state.filtroMeusDepositos);
   });
   if (btnEl) btnEl.classList.add('active');
+  renderMeusDepositos();
+}
+
+function trocarEscopoDepositosAdmin(escopo, btnEl) {
+  state.escopoDepositosAdmin = escopo === 'meus' ? 'meus' : 'todos';
+  document.querySelectorAll('#adminFiltroDepositosWrap .pill-btn[data-escopo]').forEach(b => {
+    b.classList.toggle('active', b.dataset.escopo === state.escopoDepositosAdmin);
+  });
+  if (btnEl) btnEl.classList.add('active');
+  renderMeusDepositos();
+}
+
+function trocarUsuarioFiltroDepositosAdmin(uid) {
+  state.filtroUsuarioDepositosAdmin = String(uid || '').trim();
   renderMeusDepositos();
 }
 
@@ -636,30 +650,124 @@ function trocarFiltroResumoDepositos(filtro, btnEl) {
 function renderMeusDepositos() {
   const card = document.getElementById('boxMeusDepositos');
   const listaEl = document.getElementById('listaMeusDepositos');
+  const tituloEl = document.getElementById('tituloBoxDepositos');
+  const adminWrap = document.getElementById('adminFiltroDepositosWrap');
+  const selWrap = document.getElementById('filtroUsuarioDepositosAdminWrap');
+  const selUser = document.getElementById('filtroUsuarioDepositosAdmin');
+  const badgeTotal = document.getElementById('depositosAdminTotalBadge');
   if (!state.user || !card || !listaEl) return;
 
+  const isAdmin = typeof usuarioEhAdminNoBolao === 'function' && usuarioEhAdminNoBolao();
   const meuUid = String(state.user.id_usuario || '').trim();
-  const meusTodos = (Array.isArray(state.historicoDepositos) ? state.historicoDepositos : []).filter(d =>
-    String(d.id_usuario || '').trim() === meuUid
-  );
+  const todosBolao = Array.isArray(state.historicoDepositos) ? state.historicoDepositos : [];
 
-  if (meusTodos.length === 0) {
+  document.querySelectorAll('#boxMeusDepositos .pill-btn[data-filtro]').forEach(b => {
+    b.classList.toggle('active', b.dataset.filtro === state.filtroMeusDepositos);
+  });
+
+  if (!isAdmin) {
+    if (adminWrap) adminWrap.classList.add('hidden');
+    if (tituloEl) tituloEl.textContent = '📜 Meus Depósitos & Histórico';
+
+    const meusTodos = todosBolao.filter(d => String(d.id_usuario || '').trim() === meuUid);
+    if (meusTodos.length === 0) {
+      card.classList.add('hidden');
+      listaEl.innerHTML = '';
+      return;
+    }
+
+    card.classList.remove('hidden');
+    const filtrados = state.filtroMeusDepositos === 'ativos'
+      ? meusTodos.filter(d => String(d.status || 'ATIVO').toUpperCase() !== 'EXCLUIDO')
+      : meusTodos;
+
+    if (filtrados.length === 0) {
+      listaEl.innerHTML = '<div class="muted">Nenhum depósito ativo neste filtro. Troque para <strong>Todos</strong> para ver os registros apagados.</div>';
+      return;
+    }
+
+    listaEl.innerHTML = filtrados.map(d => montarCardDepositoItemHtml_(d, false)).join('');
+    return;
+  }
+
+  // MODO ADMIN: vê, filtra, edita e apaga depósitos de todos os usuários do bolão
+  if (todosBolao.length === 0) {
     card.classList.add('hidden');
     listaEl.innerHTML = '';
     return;
   }
 
   card.classList.remove('hidden');
-  const filtrados = state.filtroMeusDepositos === 'ativos'
-    ? meusTodos.filter(d => String(d.status || 'ATIVO').toUpperCase() !== 'EXCLUIDO')
-    : meusTodos;
+  if (adminWrap) adminWrap.classList.remove('hidden');
 
+  const escopo = state.escopoDepositosAdmin === 'meus' ? 'meus' : 'todos';
+  document.querySelectorAll('#adminFiltroDepositosWrap .pill-btn[data-escopo]').forEach(b => {
+    b.classList.toggle('active', b.dataset.escopo === escopo);
+  });
+
+  if (tituloEl) {
+    tituloEl.textContent = escopo === 'todos'
+      ? '📜 Depósitos do Bolão (Admin)'
+      : '📜 Meus Depósitos & Histórico';
+  }
+
+  // Monta dropdown de participantes presentes no bolão / histórico
+  if (selWrap) selWrap.classList.toggle('hidden', escopo !== 'todos');
+  if (selUser && escopo === 'todos') {
+    const mapaNomes = {};
+    const contagemPorUid = {};
+    (state.usuarios || []).forEach(u => {
+      const uid = String(u.id_usuario || '').trim();
+      if (uid) mapaNomes[uid] = String(u.nome || uid).trim();
+    });
+    todosBolao.forEach(d => {
+      const uid = String(d.id_usuario || '').trim();
+      if (!uid) return;
+      if (!mapaNomes[uid]) mapaNomes[uid] = String(d.nome_usuario || uid).trim();
+      contagemPorUid[uid] = (contagemPorUid[uid] || 0) + 1;
+    });
+
+    const uidsComDeposito = Object.keys(contagemPorUid).sort((a, b) =>
+      String(mapaNomes[a] || a).localeCompare(String(mapaNomes[b] || b))
+    );
+
+    const filtroAtual = String(state.filtroUsuarioDepositosAdmin || '').trim();
+    const filtroValido = uidsComDeposito.includes(filtroAtual) ? filtroAtual : '';
+    if (filtroValido !== filtroAtual) state.filtroUsuarioDepositosAdmin = filtroValido;
+
+    selUser.innerHTML = `<option value="">Todos os participantes (${todosBolao.length} lançamento${todosBolao.length === 1 ? '' : 's'})</option>` +
+      uidsComDeposito.map(uid => {
+        const qtd = contagemPorUid[uid] || 0;
+        const selAttr = filtroValido === uid ? 'selected' : '';
+        return `<option value="${escapeHtml(uid)}" ${selAttr}>${escapeHtml(mapaNomes[uid])} (${qtd})</option>`;
+      }).join('');
+  }
+
+  let baseLista = todosBolao;
+  if (escopo === 'meus') {
+    baseLista = todosBolao.filter(d => String(d.id_usuario || '').trim() === meuUid);
+  } else if (state.filtroUsuarioDepositosAdmin) {
+    baseLista = todosBolao.filter(d => String(d.id_usuario || '').trim() === state.filtroUsuarioDepositosAdmin);
+  }
+
+  const ativosBase = baseLista.filter(d => String(d.status || 'ATIVO').toUpperCase() !== 'EXCLUIDO');
+  const somaAtivos = Number(
+    ativosBase.reduce((acc, d) => acc + parseValorMembro_(d.valor), 0).toFixed(2)
+  );
+  if (badgeTotal) {
+    badgeTotal.textContent = `${formatBRL(somaAtivos)} • ${ativosBase.length} ativo${ativosBase.length === 1 ? '' : 's'}`;
+  }
+
+  const filtrados = state.filtroMeusDepositos === 'ativos' ? ativosBase : baseLista;
   if (filtrados.length === 0) {
-    listaEl.innerHTML = '<div class="muted">Nenhum depósito ativo neste filtro. Troque para <strong>Todos</strong> para ver os registros apagados.</div>';
+    listaEl.innerHTML = '<div class="muted">Nenhum depósito encontrado neste filtro.</div>';
     return;
   }
 
-  listaEl.innerHTML = filtrados.map(d => montarCardDepositoItemHtml_(d, false)).join('');
+  const mostrarNomeDono = escopo === 'todos';
+  listaEl.innerHTML = `<div style="max-height:460px; overflow-y:auto;">` +
+    filtrados.map(d => montarCardDepositoItemHtml_(d, mostrarNomeDono)).join('') +
+    `</div>`;
 }
 
 function abrirModalEditarDeposito(idDeposito) {
@@ -744,7 +852,8 @@ async function apagarDepositoUsuario(idDeposito) {
   );
   if (!dep) return;
 
-  const msgConf = `Apagar o depósito de ${formatBRL(dep.valor)} (${dep.data_deposito || '-'})?\n\nO saldo de pendências e créditos será recalculado automaticamente e o registro ficará guardado no histórico como APAGADO.`;
+  const donoNome = dep.nome_usuario ? ` de ${dep.nome_usuario}` : '';
+  const msgConf = `Apagar o depósito de ${formatBRL(dep.valor)}${donoNome} (${dep.data_deposito || '-'})?\n\nO saldo de pendências e créditos será recalculado automaticamente e o registro ficará guardado no histórico como APAGADO.`;
   if (!confirm(msgConf)) return;
 
   try {

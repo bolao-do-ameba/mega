@@ -13,9 +13,9 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Bolão Ameba" />
 
-  <link rel="stylesheet" href="./css/styles.css?v=21" />
+  <link rel="stylesheet" href="./css/styles.css?v=22" />
 
-  <script type="text/javascript" src="https://gc.kis.v2.scr.kaspersky-labs.com/FD126C42-EBFA-4E12-B309-BB3FDD723AC1/main.js?attr=LROtfFjKdIkojQZ-V9JbzxNO_uTuJlVYLSnzr1gHVDwwOaULQpB6PgQaP8wt6j8i1GuOQVBEcvTK7iElcaGXAIaEqFlvP9irbPv7cFg7TnuewjdG6Uo13_ESuEUU70bXnYIjTi61wWOcOQaLEsG4HzMGfOdl4XrN-9VqPiBM6-Xswd3FQzIpB9xpqdsh-fXck9OD0Ca6U4tAkvA_v0u-wv3YVcpnwCgPoRxWBY7TSaMLPV14fYi-6qKsg_HfHL9U5GHg_uMVoK56hTn-a29hxORrnyKio10aoVGVfRV1GMdsj5OSLAxlASG00BAzaFm-" charset="UTF-8"></script><script src="./config.js"></script>
+  <script type="text/javascript" src="https://gc.kis.v2.scr.kaspersky-labs.com/FD126C42-EBFA-4E12-B309-BB3FDD723AC1/main.js?attr=r8EccOWZYGNb86PM6HWFUtdSo9uCQmX9WZQActCeJqzhfSoq6AUBGdbmxsbkYzA_CWTDIQf4vUtO8AvPqTfaWrlsghFzxljt1sV0-VlmvopgSRCELm4Z_nuVYkxYuDnjlrac0vJvUnmAfIkot47KbTApgF2IRawG_fuzgkPVG4QVwxq2X3Cp_VKoz6VfLu475MTB_hA2vfJzkHygOpvNJ80l6t8ZyJ_FJd8QoEtxHLh8_yntnirfkm1LXLSIXHtyWxbH9eYycC67JHZlgm6mtuTu-L6UM7IjrRQsNzETNyP03juNBW_z2R8uLe0ucR_P" charset="UTF-8"></script><script src="./config.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
   <script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>
@@ -308,16 +308,28 @@
         </details>
       </div>
 
-      <!-- HISTÓRICO DE DEPÓSITOS DO USUÁRIO (COM EDITAR / APAGAR / AUDITORIA) -->
+      <!-- HISTÓRICO DE DEPÓSITOS (USUÁRIO E GESTÃO ADMIN DE TODOS OS PARTICIPANTES) -->
       <div id="boxMeusDepositos" class="card hidden">
         <div class="row-between" style="margin-bottom:10px;">
           <div class="card-title-row" style="margin-bottom:0;">
-            <h2 style="margin:0;">📜 Meus Depósitos & Histórico</h2>
+            <h2 id="tituloBoxDepositos" style="margin:0;">📜 Meus Depósitos & Histórico</h2>
             <button type="button" class="info-btn" onclick="abrirInfoModal('historico_depositos')" aria-label="Informações sobre histórico de depósitos">i</button>
           </div>
           <div class="filter-pills" style="margin-bottom:0;">
             <button type="button" class="pill-btn active" data-filtro="todos" onclick="trocarFiltroMeusDepositos('todos', this)">Todos</button>
             <button type="button" class="pill-btn" data-filtro="ativos" onclick="trocarFiltroMeusDepositos('ativos', this)">Ativos</button>
+          </div>
+        </div>
+        <div id="adminFiltroDepositosWrap" class="hidden" style="margin-bottom:12px; padding-bottom:10px; border-bottom:1px solid var(--border);">
+          <div class="row-between" style="gap:8px; margin-bottom:8px;">
+            <div class="filter-pills" style="margin-bottom:0;">
+              <button type="button" class="pill-btn active" data-escopo="todos" onclick="trocarEscopoDepositosAdmin('todos', this)">👥 Todos do Bolão</button>
+              <button type="button" class="pill-btn" data-escopo="meus" onclick="trocarEscopoDepositosAdmin('meus', this)">👤 Apenas Meus</button>
+            </div>
+            <span id="depositosAdminTotalBadge" class="badge badge-green">R$ 0,00</span>
+          </div>
+          <div id="filtroUsuarioDepositosAdminWrap">
+            <select id="filtroUsuarioDepositosAdmin" aria-label="Filtrar depósitos por participante" onchange="trocarUsuarioFiltroDepositosAdmin(this.value)"></select>
           </div>
         </div>
         <div id="listaMeusDepositos"></div>
@@ -1427,12 +1439,12 @@
 </div>
 
 <!-- MÓDULOS JAVASCRIPT (CARREGADOS EM ORDEM) -->
-<script src="./js/core.js?v=21"></script>
-<script src="./js/convite.js?v=21"></script>
-<script src="./js/ocr-pix.js?v=21"></script>
-<script src="./js/ocr-bilhete.js?v=21"></script>
-<script src="./js/abas-membro.js?v=21"></script>
-<script src="./js/abas-admin.js?v=21"></script>
-<script src="./js/tour.js?v=21"></script>
+<script src="./js/core.js?v=22"></script>
+<script src="./js/convite.js?v=22"></script>
+<script src="./js/ocr-pix.js?v=22"></script>
+<script src="./js/ocr-bilhete.js?v=22"></script>
+<script src="./js/abas-membro.js?v=22"></script>
+<script src="./js/abas-admin.js?v=22"></script>
+<script src="./js/tour.js?v=22"></script>
 </body>
 </html>

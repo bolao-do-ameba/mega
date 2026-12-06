@@ -24,6 +24,9 @@ let state = {
   onesignalOrigemChave: '',
   filtroMeusDepositos: 'todos',
   filtroResumoDepositos: 'todos',
+  escopoDepositosAdmin: 'todos',
+  filtroUsuarioDepositosAdmin: '',
+  comprovanteCompartilhadoPendente: null,
   meuCreditoDisponivel: 0,
   ocrPixPendente: null,
   modoLeitorPag: 'ocr',
@@ -1436,6 +1439,7 @@ function limparEstadoTemporarioBolao_() {
   state.creditos = [];
   state.comprovantes = [];
   state.historicoDepositos = [];
+  state.filtroUsuarioDepositosAdmin = '';
   state.meuCreditoDisponivel = 0;
   state.ocrPixPendente = null;
   state.configPix = { NOME_RECEBEDOR: '-', CHAVE_PIX: '-', URL_PORTAL: state.configPix.URL_PORTAL || '' };
@@ -1554,6 +1558,66 @@ function atualizarBadgesEPermissoes() {
 // =========================================================================
 // AUTENTICAÇÃO, SESSÃO E NAVEGAÇÃO
 // =========================================================================
+async function carregarComprovanteCompartilhadoDoCache_() {
+  const params = new URLSearchParams(window.location.search || '');
+  const flagComp = String(params.get('compartilhado') || '').trim();
+  if (!flagComp) return false;
+
+  // Limpa o parâmetro da URL imediatamente para evitar reprocessar em refresh
+  try {
+    const urlLimpa = new URL(window.location.href);
+    urlLimpa.searchParams.delete('compartilhado');
+    window.history.replaceState({}, '', urlLimpa.toString());
+  } catch (_) {}
+
+  if (flagComp === 'erro') {
+    state.comprovanteCompartilhadoPendente = {
+      erro: 'Não foi possível ler o arquivo compartilhado pelo aplicativo do banco. Tente anexar manualmente.'
+    };
+    return true;
+  }
+
+  if (typeof caches === 'undefined') return false;
+
+  try {
+    const cache = await caches.open('bolao-share-target-v1');
+    const baseHref = window.location.href;
+    const metaKey = new URL('./__shared_comprovante_meta__', baseHref).href;
+    const fileKey = new URL('./__shared_comprovante_file__', baseHref).href;
+
+    const metaResp = await cache.match(metaKey);
+    const fileResp = await cache.match(fileKey);
+
+    let meta = null;
+    if (metaResp) {
+      try { meta = await metaResp.json(); } catch (_) { meta = null; }
+    }
+
+    let file = null;
+    if (fileResp) {
+      const blob = await fileResp.blob();
+      if (blob && blob.size > 0) {
+        const nomeHeader = fileResp.headers.get('X-File-Name');
+        const fileName = (meta && meta.fileName)
+          || (nomeHeader ? decodeURIComponent(nomeHeader) : '')
+          || (blob.type === 'application/pdf' ? 'comprovante_compartilhado.pdf' : 'comprovante_compartilhado.jpg');
+        const fileType = (meta && meta.fileType) || blob.type || 'application/octet-stream';
+        file = new File([blob], fileName, { type: fileType, lastModified: Date.now() });
+      }
+    }
+
+    await cache.delete(metaKey);
+    await cache.delete(fileKey);
+
+    if (file || (meta && (meta.text || meta.title || meta.url))) {
+      state.comprovanteCompartilhadoPendente = { file, meta: meta || {} };
+      return true;
+    }
+  } catch (_) {}
+
+  return false;
+}
+
 window.addEventListener('DOMContentLoaded', async () => {
   const hdrEl = document.getElementById('appHeader');
   const qNavEl = document.getElementById('topQuickNav');
@@ -1607,6 +1671,8 @@ window.addEventListener('DOMContentLoaded', async () => {
     state.bolaoId = String(usuarioSalvo.bolao_id || '');
   }
 
+  await carregarComprovanteCompartilhadoDoCache_();
+
   const params = new URLSearchParams(window.location.search || '');
   const codigoConvite = String(params.get('convite') || '').trim();
 
@@ -1653,6 +1719,9 @@ window.addEventListener('DOMContentLoaded', async () => {
   }
 
   document.getElementById('loginSection').classList.remove('hidden');
+  if (state.comprovanteCompartilhadoPendente) {
+    showMsg('loginFeedback', '📎 Comprovante recebido! Entre na sua conta para lê-lo automaticamente.', 'ok');
+  }
 });
 
 window.addEventListener('keydown', e => {
@@ -1744,6 +1813,8 @@ function fazerLogout() {
   state.creditos = [];
   state.comprovantes = [];
   state.historicoDepositos = [];
+  state.filtroUsuarioDepositosAdmin = '';
+  state.comprovanteCompartilhadoPendente = null;
   state.meuCreditoDisponivel = 0;
   state.ocrPixPendente = null;
   state.dashboardCarregado = false;
@@ -1806,8 +1877,12 @@ function entrarNoApp() {
 
   garantirPushSempreAtivo();
 
-  // Abre na tela inicial com o carrossel em tela cheia para escolher o bolão
-  trocarAba('tabInicio');
+  // Se veio do compartilhamento do banco, vai direto para Pagar; senão abre no carrossel inicial
+  if (state.comprovanteCompartilhadoPendente && state.bolaoId) {
+    trocarAba('tabPagar');
+  } else {
+    trocarAba('tabInicio');
+  }
   if (state.bolaoId) {
     carregarDashboard();
   }
@@ -1941,6 +2016,10 @@ async function carregarDashboard(opcoes) {
         if (!opts.pularPainelAdmin && state.abaAtual === 'tabAdmin' && typeof carregarPainelFase4 === 'function') {
           carregarPainelFase4();
         }
+      }
+
+      if (state.comprovanteCompartilhadoPendente && typeof consumirComprovanteCompartilhadoPendente_ === 'function') {
+        setTimeout(() => consumirComprovanteCompartilhadoPendente_(), 80);
       }
     } catch (err) {
       if (!opts.silencioso) {
