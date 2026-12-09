@@ -3,6 +3,11 @@
 // RESUMO MENSAL, RANKINGS E PERFIL (COM BOLÕES QUE PARTICIPO)
 // =========================================================================
 
+function fmtDataMembro_(val, fallback = '-') {
+  if (typeof formatarDataBR_ === 'function') return formatarDataBR_(val, fallback);
+  return String(val || '').trim() || fallback;
+}
+
 function parseValorMembro_(val) {
   if (typeof parseNumeroBR === 'function') return parseNumeroBR(val);
   if (typeof val === 'number') return isNaN(val) ? 0 : val;
@@ -80,7 +85,7 @@ function renderUltimoResultado() {
     ? `<span class="badge badge-amber">ACUMULOU</span>`
     : `<span class="badge badge-green">GANHADOR NA SENA</span>`;
   const proxInfo = ult.valor_estimado_proximo > 0
-    ? `Próximo (${ult.data_proximo || '-'}): <strong>${formatBRL(ult.valor_estimado_proximo)}</strong>`
+    ? `Próximo (${escapeHtml(fmtDataMembro_(ult.data_proximo, '-'))}): <strong>${formatBRL(ult.valor_estimado_proximo)}</strong>`
     : '';
 
   const qtdHist = state.resultados.length;
@@ -88,7 +93,7 @@ function renderUltimoResultado() {
 
   el.innerHTML = `
     <div class="row-between">
-      <div><strong>Concurso ${ult.concurso}</strong> <span class="muted">(${ult.data_apuracao || '-'})</span> ${badgeStatus}</div>
+      <div><strong>Concurso ${ult.concurso}</strong> <span class="muted">(${escapeHtml(fmtDataMembro_(ult.data_apuracao, '-'))})</span> ${badgeStatus}</div>
       <div class="toolbar-inline" style="gap:8px;">
         <span class="muted">${proxInfo}</span>
         ${histBadge}
@@ -298,7 +303,8 @@ function renderCardSaldoUsuarioBolao_() {
       ? `<div class="saldo-pendencias-lista">${retrosAbertosComem.map(p => {
           const infoR = parsearInfoDebitoRetroativo_(p);
           const salR = Number((parseValorMembro_(p.valor_devido) - parseValorMembro_(p.valor_pago || 0)).toFixed(2));
-          const dataTxt = infoR.data ? ` • ${escapeHtml(infoR.data)}` : '';
+          const dataFmtR = fmtDataMembro_(infoR.data, '');
+          const dataTxt = dataFmtR ? ` • ${escapeHtml(dataFmtR)}` : '';
           return `
             <div class="list-item row-between">
               <div>
@@ -382,7 +388,8 @@ function renderCardSaldoUsuarioBolao_() {
         const infoR = typeof parsearInfoDebitoRetroativo_ === 'function'
           ? parsearInfoDebitoRetroativo_(p)
           : { data: '', descricao: 'Débito retroativo' };
-        const dataTxt = infoR.data ? ` • ${escapeHtml(infoR.data)}` : '';
+        const dataFmtR = fmtDataMembro_(infoR.data, '');
+        const dataTxt = dataFmtR ? ` • ${escapeHtml(dataFmtR)}` : '';
         return `
           <div class="list-item row-between">
             <div>
@@ -501,7 +508,7 @@ function renderMeusCreditos() {
     return `
       <div class="list-item row-between">
         <div>
-          <strong>${formatBRL(total)}</strong> <span class="muted">(${escapeHtml(c.data_hora || '-')})</span>
+          <strong>${formatBRL(total)}</strong> <span class="muted">(${escapeHtml(fmtDataMembro_(c.data_hora, '-'))})</span>
           <div class="muted">${escapeHtml(obs || (metodo === 'OCR' ? 'Crédito via comprovante Pix' : 'Crédito cadastrado manualmente'))}</div>
         </div>
         <div class="toolbar-inline" style="gap:6px;">
@@ -523,7 +530,7 @@ function formatarLogAlteracoesDepositoHtml_(logLista) {
 
   const linhas = lista.map(ev => {
     const acao = String(ev.acao || '').toUpperCase();
-    const dt = escapeHtml(ev.data || '-');
+    const dt = escapeHtml(fmtDataMembro_(ev.data, '-'));
     const por = escapeHtml(ev.por || 'Usuário');
     if (acao === 'CRIADO') {
       return `<li><strong>Criado</strong> em ${dt} por ${por} — ${formatBRL(ev.valor || 0)}</li>`;
@@ -590,7 +597,7 @@ function montarCardDepositoItemHtml_(dep, mostrarNomeDono) {
     : '';
 
   const infoAtualizacao = (ehEditado || ehExcluido) && dep.atualizado_em
-    ? `<div class="deposito-meta">${ehExcluido ? 'Apagado' : 'Editado'} em ${escapeHtml(dep.atualizado_em)}${dep.editado_por ? ` por ${escapeHtml(dep.editado_por)}` : ''}</div>`
+    ? `<div class="deposito-meta">${ehExcluido ? 'Apagado' : 'Editado'} em ${escapeHtml(fmtDataMembro_(dep.atualizado_em, '-'))}${dep.editado_por ? ` por ${escapeHtml(dep.editado_por)}` : ''}</div>`
     : '';
 
   return `
@@ -600,7 +607,7 @@ function montarCardDepositoItemHtml_(dep, mostrarNomeDono) {
           ${tituloTopo}
           ${linhaValorSecundaria}
           <div class="deposito-meta">
-            ${escapeHtml(dep.data_deposito || dep.criado_em || '-')} • ${escapeHtml(metodoLabel)}${obsTxt ? ` • ${escapeHtml(obsTxt)}` : ''}
+            ${escapeHtml(fmtDataMembro_(dep.data_deposito || dep.criado_em, '-'))} • ${escapeHtml(metodoLabel)}${obsTxt ? ` • ${escapeHtml(obsTxt)}` : ''}
           </div>
           ${infoAtualizacao}
         </div>
@@ -853,7 +860,7 @@ async function apagarDepositoUsuario(idDeposito) {
   if (!dep) return;
 
   const donoNome = dep.nome_usuario ? ` de ${dep.nome_usuario}` : '';
-  const msgConf = `Apagar o depósito de ${formatBRL(dep.valor)}${donoNome} (${dep.data_deposito || '-'})?\n\nO saldo de pendências e créditos será recalculado automaticamente e o registro ficará guardado no histórico como APAGADO.`;
+  const msgConf = `Apagar o depósito de ${formatBRL(dep.valor)}${donoNome} (${fmtDataMembro_(dep.data_deposito, '-')})?\n\nO saldo de pendências e créditos será recalculado automaticamente e o registro ficará guardado no histórico como APAGADO.`;
   if (!confirm(msgConf)) return;
 
   try {
@@ -964,7 +971,7 @@ function renderModoMinimoComemorativo_() {
     statusHtml = `
       <div class="comem-min-status">
         <div class="row-between" style="margin-bottom:8px;">
-          <div><strong>🎱 Resultado oficial — Concurso ${escapeHtml(concAlvo)}</strong> <span class="muted">(${escapeHtml(resultado.data_apuracao || '-')})</span></div>
+          <div><strong>🎱 Resultado oficial — Concurso ${escapeHtml(concAlvo)}</strong> <span class="muted">(${escapeHtml(fmtDataMembro_(resultado.data_apuracao, '-'))})</span></div>
           <div class="toolbar-inline" style="gap:6px;">
             ${premiosBadges.join('')}
             ${btnEditRes}
@@ -1181,7 +1188,7 @@ function renderJogosPorConcurso() {
       ? `
         <div style="margin:10px 0;">
           <div class="row-between" style="margin-bottom:6px;">
-            <span class="muted">Sorteio ${resultado.concurso} (${resultado.data_apuracao || '-'})</span>
+            <span class="muted">Sorteio ${resultado.concurso} (${escapeHtml(fmtDataMembro_(resultado.data_apuracao, '-'))})</span>
             ${btnEditResConc}
           </div>
           <div class="balls-wrap" style="margin:0;">
@@ -1313,7 +1320,7 @@ function montarBlocoJogosConferencia(rodadaOuGrupo) {
     return `
       <div style="margin-top:${rIdx === 0 ? '0' : '14px'};">
         <div class="muted" style="margin-bottom:6px;">
-          Concurso <strong>${res.concurso}</strong> (${res.data_apuracao || '-'})
+          Concurso <strong>${res.concurso}</strong> (${escapeHtml(fmtDataMembro_(res.data_apuracao, '-'))})
         </div>
         <div class="balls-wrap" style="margin:0 0 8px;">
           ${bolinhasResultado}
@@ -1346,7 +1353,8 @@ function renderRodadas() {
   const grupos = agruparRodadasPorIntervalo_();
 
   container.innerHTML = grupos.map((g, gIdx) => {
-    const tagDataBilhete = g.data_bilhete ? `<span class="badge badge-green">📅 ${escapeHtml(g.data_bilhete)}</span>` : '';
+    const dataBilheteFmt = fmtDataMembro_(g.data_bilhete, '');
+    const tagDataBilhete = dataBilheteFmt ? `<span class="badge badge-green">📅 ${escapeHtml(dataBilheteFmt)}</span>` : '';
     const blocoJogos = montarBlocoJogosConferencia(g);
 
     const idsSet = new Set(g.idsRodadas);
@@ -2066,7 +2074,8 @@ function renderMinhasTransferencias() {
     const infoRetro = ehRetro && typeof parsearInfoDebitoRetroativo_ === 'function'
       ? parsearInfoDebitoRetroativo_(p)
       : null;
-    const dataExib = p.data_pagamento || (infoRetro && infoRetro.data) || (rodada ? (rodada.data_bilhete || rodada.data_criacao) : '-');
+    const dataExibBruta = p.data_pagamento || (infoRetro && infoRetro.data) || (rodada ? (rodada.data_bilhete || rodada.data_criacao) : '');
+    const dataExib = fmtDataMembro_(dataExibBruta, '-');
     const tituloRodada = ehRetro
       ? `<span class="badge-retro">Retroativo</span> ${escapeHtml((infoRetro && infoRetro.descricao) || 'Débito retroativo')}`
       : (rodada
@@ -2269,7 +2278,7 @@ function gerarCanvasResumoTabela_() {
     : '#10b981';
 
   const agora = new Date();
-  const dataGeracao = agora.toLocaleDateString('pt-BR') + ' ' + agora.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  const dataGeracao = fmtDataMembro_(agora, agora.toLocaleDateString('pt-BR'));
 
   const pad = 28;
   const colMembroW = 195;

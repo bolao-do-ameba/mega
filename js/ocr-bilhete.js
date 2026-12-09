@@ -1,5 +1,5 @@
 // =========================================================================
-// OCR DE BILHETE CAIXA v6 — MÚLTIPLAS FOTOS POR RODADA, — DETECÇÃO DE LINHAS TRACEJADAS, REMOÇÃO DE
+// OCR DE BILHETE CAIXA v7 — BILHETE FÍSICO + LOTERIAS ONLINE CAIXA (PDF DIGITAL/VETORIAL/PRINT)
 // RISCO DIAGONAL DOS ZEROS (Ø -> 0), FOTO, CÂMERA AO VIVO E PDF
 // =========================================================================
 function acionarCameraBilhete() {
@@ -160,14 +160,29 @@ async function extrairTextoOuCanvasDePDFBilhete(file) {
     return { modo: 'texto', texto: textoPdf, parsed: parsedTexto };
   }
 
-  const page1 = await pdf.getPage(1);
-  const viewport = page1.getViewport({ scale: 2.4 });
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.round(viewport.width);
-  canvas.height = Math.round(viewport.height);
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  await page1.render({ canvasContext: ctx, viewport }).promise;
-  return { modo: 'canvas', canvas };
+  // Renderiza todas as páginas em resolução nítida (segura para iOS Safari / Android)
+  const paginas = [];
+  const maxPxCanvas = 11000000;
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const page = await pdf.getPage(i);
+    const vpBase = page.getViewport({ scale: 1 });
+    let scale = Math.min(3.0, Math.max(2.4, 2350 / Math.max(1, vpBase.width)));
+    const estPx = (vpBase.width * scale) * (vpBase.height * scale);
+    if (estPx > maxPxCanvas) {
+      scale = scale * Math.sqrt(maxPxCanvas / estPx);
+    }
+    const viewport = page.getViewport({ scale });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height);
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: ctx, viewport }).promise;
+    paginas.push(canvas);
+  }
+
+  return { modo: 'paginas', paginas, canvas: paginas[0] || null };
 }
 
 function carregarImagemEmCanvasBase(fonte) {
@@ -925,7 +940,784 @@ function extrairJogosBilheteLocal(textoBruto) {
   return jogos;
 }
 
+// =========================================================================
+// LEITOR DEDICADO — LOTERIAS ONLINE CAIXA (PDF DIGITAL, VETORIAL OU PRINT)
+// =========================================================================
+function montarFaixaConcursosOnline_(iniNum, fimNum) {
+  if (isNaN(iniNum) || iniNum < 100 || iniNum > 99999) {
+    return { concursoInicio: '', concursoFim: '', concursos: [], concursoDisplay: '' };
+  }
+  const fimValido = !isNaN(fimNum) && fimNum >= iniNum && (fimNum - iniNum) < 50;
+  const fimFinal = fimValido ? fimNum : iniNum;
+  const concursos = [];
+  for (let c = iniNum; c <= fimFinal; c++) concursos.push(String(c));
+  return {
+    concursoInicio: String(iniNum),
+    concursoFim: String(fimFinal),
+    concursos,
+    concursoDisplay: iniNum === fimFinal ? String(iniNum) : `${iniNum} a ${fimFinal}`
+  };
+}
+
+function extrairConcursosColunaLoteriasOnline_(textoBruto) {
+  const norm = String(textoBruto || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase();
+
+  let minIni = Infinity;
+  let maxFim = 0;
+
+  const registrar = (a, b) => {
+    const n1 = parseInt(corrigirDigitosTokenBilhete(a), 10);
+    const n2 = b ? parseInt(corrigirDigitosTokenBilhete(b), 10) : n1;
+    if (isNaN(n1) || n1 < 100 || n1 > 99999) return;
+    const f = (!isNaN(n2) && n2 >= n1 && (n2 - n1) < 50) ? n2 : n1;
+    if (n1 < minIni) minIni = n1;
+    if (f > maxFim) maxFim = f;
+  };
+
+  const linhas = norm.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  linhas.forEach(linha => {
+    const mFaixa = linha.match(/\b([0-9OQØDIL|]{4,5})\s*(?:AT[E3]|A|-|–|\/)\s*([0-9OQØDIL|]{4,5})\b/);
+    if (mFaixa) {
+      registrar(mFaixa[1], mFaixa[2]);
+      return;
+    }
+    const mDois = linha.match(/\b([0-9OQØDIL|]{4,5})\s+([0-9OQØDIL|]{4,5})\b/);
+    if (mDois) {
+      registrar(mDois[1], mDois[2]);
+      return;
+    }
+    const mUm = linha.match(/\b([0-9OQØDIL|]{4,5})\b/);
+    if (mUm) {
+      registrar(mUm[1], mUm[1]);
+    }
+  });
+
+  if (minIni < Infinity && maxFim >= minIni && (maxFim - minIni) < 50) {
+    return montarFaixaConcursosOnline_(minIni, maxFim);
+  }
+  return { concursoInicio: '', concursoFim: '', concursos: [], concursoDisplay: '' };
+}
+
+function extrairValorResumoLoteriasOnline_(textoBruto) {
+  const linhas = String(textoBruto || '')
+    .split(/\r?\n/)
+    .map(l => l.trim())
+    .filter(Boolean);
+
+  const extrairRS = str => {
+    const norm = String(str || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+    const rx = /(?:R\s*[\$S5]\s*)?([0-9OQØD]{1,3}(?:\.[0-9OQØD]{3})*|[0-9OQØD]+)\s*[,.]\s*([0-9OQØD]{2})\b/g;
+    let m;
+    let ultimo = null;
+    while ((m = rx.exec(norm)) !== null) {
+      const inteiro = corrigirDigitosTokenBilhete(m[1].replace(/\./g, ''));
+      const centavos = corrigirDigitosTokenBilhete(m[2]);
+      const v = parseFloat(`${inteiro}.${centavos}`);
+      if (!isNaN(v) && v > 0) ultimo = Number(v.toFixed(2));
+    }
+    return ultimo;
+  };
+
+  // 1. Prioridade máxima: "Total de Apostas Efetivadas"
+  for (let i = 0; i < linhas.length; i++) {
+    const n = linhas[i].normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+    if (/EFETIVAD/.test(n) && !/NAO\s+EFETIVAD/.test(n)) {
+      const v = extrairRS(n);
+      if (v !== null) return v;
+    }
+  }
+
+  // 2. Segunda prioridade: "Total da Compra"
+  for (let i = 0; i < linhas.length; i++) {
+    const n = linhas[i].normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+    if (/T[O0]TAL\s+DA\s+C[O0]MPRA/.test(n)) {
+      const v = extrairRS(n);
+      if (v !== null) return v;
+    }
+  }
+
+  // 3. Fallback: primeiro R$ positivo que não seja devolução/processamento
+  for (let i = 0; i < linhas.length; i++) {
+    const n = linhas[i].normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+    if (/PROCESSAMENT|DEVOLVID|DEVOLUCAO|NAO\s+EFETIVAD/.test(n)) continue;
+    const v = extrairRS(n);
+    if (v !== null) return v;
+  }
+
+  return null;
+}
+
+function extrairDataCompraLoteriasOnline_(textoBruto) {
+  const norm = String(textoBruto || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase();
+
+  const mDataCompra = norm.match(/DATA\s+D[AO]\s+C[O0]MPRA\s*[:\-]?\s*([0-3OQØD][0-9OQØD])[\/.-]([0-1OQØD][0-9OQØD])[\/.-]([12][0-9OQØD]{3})/);
+  if (mDataCompra) {
+    const d = parseInt(corrigirDigitosTokenBilhete(mDataCompra[1]), 10);
+    const m = parseInt(corrigirDigitosTokenBilhete(mDataCompra[2]), 10);
+    const a = parseInt(corrigirDigitosTokenBilhete(mDataCompra[3]), 10);
+    if (d >= 1 && d <= 31 && m >= 1 && m <= 12 && a >= 2000 && a <= 2100) {
+      const fmt = `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${a}`;
+      return { data_bilhete: fmt, data_bilhete_raw: fmt };
+    }
+  }
+
+  const padrao = normalizarDataBilheteCaixa(norm);
+  if (padrao.data_bilhete) return padrao;
+
+  // Fallback para formato curto do cabeçalho do navegador (ex: 08/12/26)
+  const mCurto = norm.match(/\b(\d{2})\/(\d{2})\/(\d{2})\b/);
+  if (mCurto) {
+    const d = parseInt(mCurto[1], 10);
+    const m = parseInt(mCurto[2], 10);
+    const a = 2000 + parseInt(mCurto[3], 10);
+    if (d >= 1 && d <= 31 && m >= 1 && m <= 12) {
+      const fmt = `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${a}`;
+      return { data_bilhete: fmt, data_bilhete_raw: mCurto[0] };
+    }
+  }
+
+  return { data_bilhete: '', data_bilhete_raw: '' };
+}
+
+function parsearTextoLoteriasOnline_(textoBruto) {
+  const norm = String(textoBruto || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase();
+
+  const ehLoteriasOnline =
+    /LOTERIASONLINE\.CAIXA|SILCE-WEB|SITUACAO\s+DA\s+APOSTA|TOTAL\s+DA\s+COMPRA|TOTAL\s+DE\s+APOSTAS\s+EFETIVADAS/.test(norm);
+  if (!ehLoteriasOnline) return null;
+
+  const linhas = norm.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const jogos = [];
+  let minConc = Infinity;
+  let maxConc = 0;
+  let somaApostas = 0;
+
+  linhas.forEach(linha => {
+    if (/TOTAL\s+DA\s+COMPRA|TOTAL\s+DE\s+APOSTAS|DEVOLVID|NUMERO\s+D[AO]\s+COMPRA|MEIO\s+DE\s+PAGAMENTO|SALVAR\s+CARRINHO/.test(linha)) {
+      return;
+    }
+
+    const mConc = linha.match(/\b(\d{4,5})\s*(?:A|ATE|-|–)\s*(\d{4,5})\b/);
+    let parteDezenas = linha;
+    if (mConc) {
+      const n1 = parseInt(mConc[1], 10);
+      const n2 = parseInt(mConc[2], 10);
+      if (n1 >= 100 && n2 >= n1 && (n2 - n1) < 50) {
+        if (n1 < minConc) minConc = n1;
+        if (n2 > maxConc) maxConc = n2;
+      }
+      parteDezenas = linha.slice(0, mConc.index);
+    } else if (/EFETIVAD|R\s*\$/.test(linha)) {
+      parteDezenas = linha.split(/EFETIVAD|R\s*\$/)[0];
+      const mConcSimples = parteDezenas.match(/\b(\d{4,5})\b/);
+      if (mConcSimples) {
+        const n1 = parseInt(mConcSimples[1], 10);
+        if (n1 >= 1000 && n1 <= 99999) {
+          if (n1 < minConc) minConc = n1;
+          if (n1 > maxConc) maxConc = n1;
+          parteDezenas = parteDezenas.slice(0, mConcSimples.index);
+        }
+      }
+    }
+
+    const dez = extrairDezenasDeFaixaJogo(parteDezenas);
+    if (dez.length >= 6) {
+      jogos.push(dez);
+      const mVal = linha.match(/R\s*\$\s*(\d{1,3}(?:\.\d{3})*|\d+)\s*,\s*(\d{2})\b/);
+      if (mVal) {
+        const v = parseFloat(`${mVal[1].replace(/\./g, '')}.${mVal[2]}`);
+        if (!isNaN(v) && v > 0) somaApostas = Number((somaApostas + v).toFixed(2));
+      }
+    }
+  });
+
+  if (jogos.length === 0) return null;
+
+  const conc = (minConc < Infinity && maxConc >= minConc && (maxConc - minConc) < 50)
+    ? montarFaixaConcursosOnline_(minConc, maxConc)
+    : extrairConcursosColunaLoteriasOnline_(norm);
+  const valorResumo = extrairValorResumoLoteriasOnline_(textoBruto);
+  const valorTotal = valorResumo !== null ? valorResumo : (somaApostas > 0 ? somaApostas : null);
+  const dataInfo = extrairDataCompraLoteriasOnline_(textoBruto);
+
+  return {
+    jogos,
+    concursoInicio: conc.concursoInicio,
+    concursoFim: conc.concursoFim,
+    concursos: conc.concursos,
+    concursoDisplay: conc.concursoDisplay,
+    valorTotal,
+    dataBilhete: dataInfo.data_bilhete,
+    dataBilheteRaw: dataInfo.data_bilhete_raw
+  };
+}
+
+// Detecta a grade exata de 4 colunas (5 bordas verticais) da tabela Loterias Online Caixa
+function detectarTabelaLoteriasOnline_(canvas) {
+  const w = canvas.width;
+  const h = canvas.height;
+  if (w < 600 || h < 400) return null;
+
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const data = ctx.getImageData(0, 0, w, h).data;
+
+  const yScan0 = Math.floor(h * 0.06);
+  const yScan1 = Math.floor(h * 0.90);
+  const scanH = yScan1 - yScan0;
+  const minTblH = Math.max(70, Math.floor(h * 0.10));
+
+  const ehNaoBranco = (x, y) => {
+    const idx = (y * w + x) * 4;
+    return data[idx] < 248 || data[idx + 1] < 248 || data[idx + 2] < 248;
+  };
+
+  // Passo 1: amostra vertical rápida para achar colunas candidatas a borda vertical contínua
+  const colInfo = [];
+  const passoAmostra = Math.max(2, Math.floor(scanH / 120));
+  for (let x = 0; x < w; x++) {
+    let hits = 0;
+    let totalAmostras = 0;
+    for (let y = yScan0; y < yScan1; y += passoAmostra) {
+      totalAmostras++;
+      if (ehNaoBranco(x, y)) hits++;
+    }
+    if (hits / Math.max(1, totalAmostras) < 0.14) continue;
+
+    // Mede o maior segmento vertical contínuo nessa coluna (tolerando até 3px de anti-alias)
+    let bestLen = 0, bestY0 = 0, bestY1 = 0;
+    let curY0 = -1, curY1 = -1, gap = 0;
+    for (let y = yScan0; y < yScan1; y++) {
+      if (ehNaoBranco(x, y)) {
+        if (curY0 < 0) { curY0 = y; curY1 = y; gap = 0; }
+        else { curY1 = y; gap = 0; }
+      } else if (curY0 >= 0) {
+        gap++;
+        if (gap > 3) {
+          const len = curY1 - curY0 + 1;
+          if (len > bestLen) { bestLen = len; bestY0 = curY0; bestY1 = curY1; }
+          curY0 = -1; curY1 = -1; gap = 0;
+        }
+      }
+    }
+    if (curY0 >= 0) {
+      const len = curY1 - curY0 + 1;
+      if (len > bestLen) { bestLen = len; bestY0 = curY0; bestY1 = curY1; }
+    }
+
+    if (bestLen >= minTblH) {
+      colInfo.push({ x, len: bestLen, y0: bestY0, y1: bestY1 });
+    }
+  }
+
+  if (colInfo.length < 5) return null;
+
+  // Agrupa colunas adjacentes da mesma borda vertical (espessura até 6px)
+  const gruposV = [];
+  colInfo.forEach(c => {
+    const ult = gruposV[gruposV.length - 1];
+    if (!ult || c.x > ult.maxX + 6) {
+      gruposV.push({ best: c, maxX: c.x });
+    } else {
+      ult.maxX = c.x;
+      if (c.len > ult.best.len) ult.best = c;
+    }
+  });
+
+  if (gruposV.length < 5) return null;
+
+  let maxLen = 0;
+  gruposV.forEach(g => { if (g.best.len > maxLen) maxLen = g.best.len; });
+
+  const bordas = gruposV
+    .map(g => g.best)
+    .filter(b => b.len >= maxLen * 0.78)
+    .sort((a, b) => a.x - b.x);
+
+  if (bordas.length !== 5) return null;
+
+  const xs = bordas.map(b => b.x);
+  const tblW = xs[4] - xs[0];
+  if (tblW < w * 0.50) return null;
+
+  // Valida proporções das 4 colunas: Mega-Sena | Concurso | Situação | Valor
+  const p1 = (xs[1] - xs[0]) / tblW;
+  const p2 = (xs[2] - xs[1]) / tblW;
+  const p3 = (xs[3] - xs[2]) / tblW;
+  const p4 = (xs[4] - xs[3]) / tblW;
+  if (p1 < 0.18 || p1 > 0.52 || p2 < 0.08 || p2 > 0.30 || p3 < 0.12 || p3 > 0.36 || p4 < 0.12 || p4 > 0.36) {
+    return null;
+  }
+
+  const y0s = bordas.map(b => b.y0).sort((a, b) => a - b);
+  const y1s = bordas.map(b => b.y1).sort((a, b) => a - b);
+  const tblY0 = y0s[2];
+  const tblY1 = y1s[2];
+
+  // Detecta linhas horizontais dentro da tabela
+  const hLines = [];
+  const stepX = Math.max(1, Math.floor(tblW / 240));
+  let emH = false, hyStart = 0;
+  for (let y = tblY0; y <= tblY1; y++) {
+    let hits = 0, tot = 0;
+    for (let x = xs[0]; x <= xs[4]; x += stepX) {
+      tot++;
+      if (ehNaoBranco(x, y)) hits++;
+    }
+    if (hits / Math.max(1, tot) >= 0.72) {
+      if (!emH) { emH = true; hyStart = y; }
+    } else if (emH) {
+      hLines.push(Math.round((hyStart + y - 1) / 2));
+      emH = false;
+    }
+  }
+  if (emH) hLines.push(Math.round((hyStart + tblY1) / 2));
+
+  // Primeira linha horizontal após o cabeçalho ("Mega-Sena | Concurso | ...")
+  let headerSep = null;
+  const minHeadH = Math.max(14, Math.floor(h * 0.006));
+  const maxHeadH = Math.floor(h * 0.06);
+  for (let i = 0; i < hLines.length; i++) {
+    const dy = hLines[i] - tblY0;
+    if (dy >= minHeadH && dy <= maxHeadH) {
+      headerSep = hLines[i];
+      break;
+    }
+  }
+
+  const bodyY0 = headerSep ? (headerSep + 2) : (tblY0 + Math.floor(h * 0.016));
+  const bodyY1 = tblY1 - 2;
+  if (bodyY1 <= bodyY0 + 15) return null;
+
+  // Detecta caixa verde de cabeçalho acima da tabela (contém "Data da Compra: DD/MM/AAAA")
+  let greenY0 = -1, greenY1 = -1;
+  for (let y = 0; y < tblY0; y++) {
+    let gHits = 0, tot = 0;
+    for (let x = xs[0]; x <= xs[4]; x += stepX) {
+      tot++;
+      const idx = (y * w + x) * 4;
+      const r = data[idx], g = data[idx + 1];
+      if (g > 100 && (g - r) > 45 && r < 100) gHits++;
+    }
+    if (gHits / Math.max(1, tot) >= 0.45) {
+      if (greenY0 < 0) greenY0 = y;
+      greenY1 = y;
+    }
+  }
+  const headerBox = (greenY0 >= 0 && (greenY1 - greenY0) > 15)
+    ? { y0: greenY0, y1: greenY1, verde: true }
+    : (tblY0 > Math.floor(h * 0.06) ? { y0: Math.max(0, tblY0 - Math.floor(h * 0.09)), y1: tblY0 - 2, verde: false } : null);
+
+  // Detecta caixa de resumo abaixo da tabela ("Total da Compra" / "Total de Apostas Efetivadas")
+  const sumMaxY = Math.min(h - 1, tblY1 + Math.floor(h * 0.30));
+  let sumY0 = -1, sumY1 = -1;
+  for (let y = tblY1 + 4; y <= sumMaxY; y++) {
+    let hits = 0, tot = 0;
+    for (let x = xs[0]; x <= xs[4]; x += stepX) {
+      tot++;
+      if (ehNaoBranco(x, y)) hits++;
+    }
+    if (hits / Math.max(1, tot) >= 0.72) {
+      if (sumY0 < 0) sumY0 = y;
+      sumY1 = y;
+    }
+  }
+  const summaryBox = (sumY0 >= 0 && (sumY1 - sumY0) > 30) ? { y0: sumY0, y1: sumY1 } : null;
+
+  return {
+    xs,
+    tblW,
+    tblY0,
+    tblY1,
+    headerSep,
+    bodyY0,
+    bodyY1,
+    hLines,
+    headerBox,
+    summaryBox,
+    data,
+    w,
+    h
+  };
+}
+
+// Extrai uma região mantendo SOMENTE pixels escuros neutros (apaga ícone azul/ciano da Teimosinha)
+function extrairRegiaoNeutraLoteriasOnline_(layout, x0, y0, x1, y1, maxChroma = 40, maxLum = 190) {
+  const rx0 = Math.max(0, Math.floor(x0));
+  const ry0 = Math.max(0, Math.floor(y0));
+  const rx1 = Math.min(layout.w - 1, Math.ceil(x1));
+  const ry1 = Math.min(layout.h - 1, Math.ceil(y1));
+  const rw = Math.max(1, rx1 - rx0 + 1);
+  const rh = Math.max(1, ry1 - ry0 + 1);
+
+  const gray = new Uint8Array(rw * rh);
+  const rowInk = new Int32Array(rh);
+  const src = layout.data;
+  const W = layout.w;
+
+  for (let y = 0; y < rh; y++) {
+    let ink = 0;
+    const srcRow = (ry0 + y) * W;
+    const dstRow = y * rw;
+    for (let x = 0; x < rw; x++) {
+      const idx = (srcRow + rx0 + x) * 4;
+      const r = src[idx], g = src[idx + 1], b = src[idx + 2];
+      const maxC = r > g ? (r > b ? r : b) : (g > b ? g : b);
+      const minC = r < g ? (r < b ? r : b) : (g < b ? g : b);
+      const lum = Math.round((r + g + b) / 3);
+      if (lum < maxLum && (maxC - minC) < maxChroma) {
+        gray[dstRow + x] = lum;
+        ink++;
+      } else {
+        gray[dstRow + x] = 255;
+      }
+    }
+    rowInk[y] = ink;
+  }
+
+  return { gray, rowInk, rw, rh, rx0, ry0 };
+}
+
+function detectarBandasHorizontaisNeutras_(rowInk, minInk = 4) {
+  const bandas = [];
+  let em = false, sy = 0;
+  for (let y = 0; y < rowInk.length; y++) {
+    if (rowInk[y] >= minInk) {
+      if (!em) { em = true; sy = y; }
+    } else if (em) {
+      if ((y - sy) >= 5) bandas.push({ y0: sy, y1: y - 1, h: y - sy });
+      em = false;
+    }
+  }
+  if (em && (rowInk.length - sy) >= 5) {
+    bandas.push({ y0: sy, y1: rowInk.length - 1, h: rowInk.length - sy });
+  }
+  return bandas;
+}
+
+function criarCanvasDeRecorteNeutro_(reg, y0, y1, xMinOpt, xMaxOpt, scaleUp = 3, pad = 16) {
+  const cy0 = Math.max(0, y0 - 3);
+  const cy1 = Math.min(reg.rh - 1, y1 + 3);
+  const limX0 = xMinOpt !== undefined ? Math.max(0, xMinOpt) : 0;
+  const limX1 = xMaxOpt !== undefined ? Math.min(reg.rw - 1, xMaxOpt) : (reg.rw - 1);
+
+  let minX = limX1 + 1;
+  let maxX = -1;
+  for (let y = cy0; y <= cy1; y++) {
+    const off = y * reg.rw;
+    for (let x = limX0; x <= limX1; x++) {
+      if (reg.gray[off + x] < 195) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+      }
+    }
+  }
+  if (maxX < minX) return null;
+
+  const cx0 = Math.max(limX0, minX - 6);
+  const cx1 = Math.min(limX1, maxX + 6);
+  const cw = cx1 - cx0 + 1;
+  const ch = cy1 - cy0 + 1;
+
+  const tmp = document.createElement('canvas');
+  tmp.width = cw;
+  tmp.height = ch;
+  const tctx = tmp.getContext('2d', { willReadFrequently: true });
+  const imgData = tctx.createImageData(cw, ch);
+  const dst = imgData.data;
+
+  for (let y = 0; y < ch; y++) {
+    const srcOff = (cy0 + y) * reg.rw + cx0;
+    const dstOff = y * cw * 4;
+    for (let x = 0; x < cw; x++) {
+      const v = reg.gray[srcOff + x];
+      const p = dstOff + x * 4;
+      dst[p] = dst[p + 1] = dst[p + 2] = v;
+      dst[p + 3] = 255;
+    }
+  }
+  tctx.putImageData(imgData, 0, 0);
+
+  const sw = Math.max(1, Math.round(cw * scaleUp));
+  const sh = Math.max(1, Math.round(ch * scaleUp));
+  const out = document.createElement('canvas');
+  out.width = sw + pad * 2;
+  out.height = sh + pad * 2;
+  const octx = out.getContext('2d', { willReadFrequently: true });
+  octx.fillStyle = '#ffffff';
+  octx.fillRect(0, 0, out.width, out.height);
+  octx.imageSmoothingEnabled = true;
+  octx.imageSmoothingQuality = 'high';
+  octx.drawImage(tmp, 0, 0, cw, ch, pad, pad, sw, sh);
+  return out;
+}
+
+function empilharCanvasesComEspacamento_(listaCanvases, gapY = 22, padX = 28, padY = 24) {
+  const validos = listaCanvases.filter(Boolean);
+  if (validos.length === 0) return null;
+  let maxW = 0;
+  let totalH = padY * 2 + gapY * Math.max(0, validos.length - 1);
+  validos.forEach(c => {
+    if (c.width > maxW) maxW = c.width;
+    totalH += c.height;
+  });
+
+  const sheet = document.createElement('canvas');
+  sheet.width = maxW + padX * 2;
+  sheet.height = totalH;
+  const ctx = sheet.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, sheet.width, sheet.height);
+
+  let cy = padY;
+  validos.forEach(c => {
+    ctx.drawImage(c, padX, cy);
+    cy += c.height + gapY;
+  });
+  return sheet;
+}
+
+// Lê 1 página de tabela Loterias Online Caixa com alta precisão e velocidade
+async function lerTabelaLoteriasOnline_(canvas, layout, onProg, logsOcr) {
+  const xs = layout.xs;
+  const logs = Array.isArray(logsOcr) ? logsOcr : [];
+  logs.push(`Loterias Online detectado: ${layout.w}x${layout.h} | Colunas X=[${xs.join(',')}] | Tabela Y=${layout.bodyY0}..${layout.bodyY1}`);
+
+  // 1. COLUNA 1 (JOGOS / DEZENAS) — apaga ícone ciano da Teimosinha e agrupa linhas por jogo
+  const regCol1 = extrairRegiaoNeutraLoteriasOnline_(layout, xs[0] + 5, layout.bodyY0, xs[1] - 5, layout.bodyY1, 38, 190);
+  const bandasCol1 = detectarBandasHorizontaisNeutras_(regCol1.rowInk, 4);
+
+  let somaH = 0;
+  bandasCol1.forEach(b => { somaH += b.h; });
+  const avgBandH = bandasCol1.length > 0 ? (somaH / bandasCol1.length) : 14;
+  const scaleJogos = Math.min(4.2, Math.max(2.0, 40 / Math.max(9, avgBandH)));
+
+  // Agrupa bandas pertencentes ao mesmo jogo (para apostas com 7 a 20 dezenas em 2 linhas)
+  const gruposJogos = [];
+  bandasCol1.forEach(b => {
+    const absY0 = regCol1.ry0 + b.y0;
+    const absY1 = regCol1.ry0 + b.y1;
+    const ult = gruposJogos[gruposJogos.length - 1];
+    if (ult) {
+      const temLinhaEntre = layout.hLines.some(hy => hy > ult.absY1 && hy < absY0);
+      const gap = b.y0 - ult.y1;
+      if (!temLinhaEntre && gap <= Math.max(16, Math.round(avgBandH * 2.1))) {
+        ult.y1 = b.y1;
+        ult.absY1 = absY1;
+        ult.multiLinha = true;
+        return;
+      }
+    }
+    gruposJogos.push({ y0: b.y0, y1: b.y1, absY0, absY1, multiLinha: false });
+  });
+
+  logs.push(`Coluna Mega-Sena: ${bandasCol1.length} faixa(s) -> ${gruposJogos.length} jogo(s) (escala=${scaleJogos.toFixed(1)}x)`);
+
+  // Gera crops individuais e empilha os jogos de 1 linha em lotes de até 10 para OCR rápido
+  const jogosCrops = gruposJogos.map(g => ({
+    grupo: g,
+    canvas: criarCanvasDeRecorteNeutro_(regCol1, g.y0, g.y1, undefined, undefined, scaleJogos, 6)
+  })).filter(it => Boolean(it.canvas));
+
+  const jogosLidos = [];
+  const simples = jogosCrops.filter(it => !it.grupo.multiLinha);
+  const multi = jogosCrops.filter(it => it.grupo.multiLinha);
+  const loteTam = 10;
+
+  for (let start = 0; start < simples.length; start += loteTam) {
+    if (typeof onProg === 'function') {
+      const pct = 18 + Math.round(((start + 1) / Math.max(1, simples.length + 3)) * 52);
+      onProg(pct, `Lendo jogos ${start + 1} a ${Math.min(simples.length, start + loteTam)} de ${jogosCrops.length}...`);
+    }
+
+    const fatia = simples.slice(start, start + loteTam);
+    const sheet = empilharCanvasesComEspacamento_(fatia.map(f => f.canvas), 24, 30, 24);
+    const txtLote = sheet
+      ? await rodarTesseractBilhete(sheet, { psm: '6', whitelist: '0123456789 ' })
+      : '';
+    const linhasLote = txtLote.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    const parsedLote = linhasLote.map(l => extrairDezenasDeFaixaJogo(l)).filter(d => d.length >= 6);
+
+    if (parsedLote.length === fatia.length) {
+      parsedLote.forEach((dez, idx) => {
+        jogosLidos.push({ y: fatia[idx].grupo.y0, dezenas: dez });
+      });
+      logs.push(`Lote ${start + 1}-${start + fatia.length} OK (${parsedLote.length}/${fatia.length}):\n` + parsedLote.map((d, i) => `  #${start + i + 1}: ${d.join(' ')}`).join('\n'));
+    } else {
+      // Fallback linha a linha apenas neste lote se alguma linha falhou ou mesclou
+      logs.push(`Lote ${start + 1}-${start + fatia.length} divergente (${parsedLote.length}/${fatia.length}) -> lendo individualmente`);
+      for (let k = 0; k < fatia.length; k++) {
+        const tInd = await rodarTesseractBilhete(fatia[k].canvas, { psm: '7', whitelist: '0123456789 ' });
+        let dez = extrairDezenasDeFaixaJogo(tInd);
+        if (dez.length < 6) {
+          const tInd6 = await rodarTesseractBilhete(fatia[k].canvas, { psm: '6', whitelist: '0123456789 ' });
+          const dez6 = extrairDezenasDeFaixaJogo(tInd6);
+          if (dez6.length > dez.length) dez = dez6;
+        }
+        if (dez.length >= 6) {
+          jogosLidos.push({ y: fatia[k].grupo.y0, dezenas: dez });
+        }
+        logs.push(`  Linha #${start + k + 1}: "${tInd.trim()}" => [${dez.join(' ')}]`);
+      }
+    }
+  }
+
+  for (let m = 0; m < multi.length; m++) {
+    const tMulti = await rodarTesseractBilhete(multi[m].canvas, { psm: '6', whitelist: '0123456789 ' });
+    const dez = extrairDezenasDeFaixaJogo(tMulti);
+    if (dez.length >= 6) {
+      jogosLidos.push({ y: multi[m].grupo.y0, dezenas: dez });
+    }
+    logs.push(`Jogo multi-linha #${m + 1}: "${tMulti.trim()}" => [${dez.join(' ')}]`);
+  }
+
+  jogosLidos.sort((a, b) => a.y - b.y);
+  const jogosFinais = jogosLidos.map(j => j.dezenas);
+
+  // 2. COLUNA 2 (CONCURSO INICIAL E FINAL) — lê primeira e última linha da coluna Concurso
+  if (typeof onProg === 'function') onProg(74, 'Lendo concurso inicial e final...');
+  const regCol2 = extrairRegiaoNeutraLoteriasOnline_(layout, xs[1] + 5, layout.bodyY0, xs[2] - 5, layout.bodyY1, 45, 195);
+  const bandasCol2 = detectarBandasHorizontaisNeutras_(regCol2.rowInk, 3);
+  let conc = { concursoInicio: '', concursoFim: '', concursos: [], concursoDisplay: '' };
+
+  if (bandasCol2.length > 0) {
+    const amostrasIdx = bandasCol2.length === 1
+      ? [0]
+      : (bandasCol2.length === 2 ? [0, 1] : [0, Math.floor(bandasCol2.length / 2), bandasCol2.length - 1]);
+    const scaleC2 = Math.min(4.0, Math.max(2.2, 38 / Math.max(9, bandasCol2[0].h)));
+    const cropsC2 = amostrasIdx.map(idx => criarCanvasDeRecorteNeutro_(regCol2, bandasCol2[idx].y0, bandasCol2[idx].y1, undefined, undefined, scaleC2, 8));
+    const sheetC2 = empilharCanvasesComEspacamento_(cropsC2, 20, 24, 20);
+    if (sheetC2) {
+      const txtC2 = await rodarTesseractBilhete(sheetC2, { psm: '6' });
+      logs.push(`--- COLUNA CONCURSO ---\n${txtC2.trim()}`);
+      conc = extrairConcursosColunaLoteriasOnline_(txtC2);
+    }
+  }
+
+  // 3. CAIXA DE RESUMO (VALOR TOTAL DA COMPRA / APOSTAS EFETIVADAS)
+  if (typeof onProg === 'function') onProg(84, 'Lendo valor total e data da compra...');
+  let valorResumo = null;
+  let somaCol4 = null;
+
+  if (layout.summaryBox) {
+    const regSum = extrairRegiaoNeutraLoteriasOnline_(
+      layout,
+      xs[0] + 4,
+      layout.summaryBox.y0 + 3,
+      xs[4] - 4,
+      layout.summaryBox.y1 - 3,
+      50,
+      195
+    );
+    const bandasSum = detectarBandasHorizontaisNeutras_(regSum.rowInk, 5);
+    const linhasCompactas = [];
+    const corteL = Math.floor(regSum.rw * 0.66);
+    const corteR = Math.floor(regSum.rw * 0.68);
+    const scaleSum = Math.min(2.6, Math.max(1.5, 34 / Math.max(12, bandasSum[0] ? bandasSum[0].h : 24)));
+
+    bandasSum.forEach(b => {
+      const cEsq = criarCanvasDeRecorteNeutro_(regSum, b.y0, b.y1, 0, corteL, scaleSum, 4);
+      const cDir = criarCanvasDeRecorteNeutro_(regSum, b.y0, b.y1, corteR, regSum.rw - 1, scaleSum, 4);
+      if (!cEsq && !cDir) return;
+      const wRow = (cEsq ? cEsq.width : 0) + (cEsq && cDir ? 44 : 0) + (cDir ? cDir.width : 0);
+      const hRow = Math.max(cEsq ? cEsq.height : 0, cDir ? cDir.height : 0);
+      const rowCv = document.createElement('canvas');
+      rowCv.width = Math.max(1, wRow);
+      rowCv.height = Math.max(1, hRow);
+      const rctx = rowCv.getContext('2d', { willReadFrequently: true });
+      rctx.fillStyle = '#ffffff';
+      rctx.fillRect(0, 0, rowCv.width, rowCv.height);
+      if (cEsq) rctx.drawImage(cEsq, 0, 0);
+      if (cDir) rctx.drawImage(cDir, (cEsq ? cEsq.width + 44 : 0), 0);
+      linhasCompactas.push(rowCv);
+    });
+
+    const sheetSum = empilharCanvasesComEspacamento_(linhasCompactas, 16, 24, 20);
+    if (sheetSum) {
+      const txtSum = await rodarTesseractBilhete(sheetSum, { psm: '6' });
+      logs.push(`--- RESUMO DA COMPRA ---\n${txtSum.trim()}`);
+      valorResumo = extrairValorResumoLoteriasOnline_(txtSum);
+    }
+  }
+
+  // Fallback se a página não tiver caixa de resumo (ex.: PDF multipágina ou print parcial): soma Coluna 4
+  if (valorResumo === null) {
+    const regCol4 = extrairRegiaoNeutraLoteriasOnline_(layout, xs[3] + 5, layout.bodyY0, xs[4] - 5, layout.bodyY1, 45, 195);
+    const bandasCol4 = detectarBandasHorizontaisNeutras_(regCol4.rowInk, 3);
+    if (bandasCol4.length > 0) {
+      const scaleC4 = Math.min(3.8, Math.max(2.0, 38 / Math.max(9, bandasCol4[0].h)));
+      const cropsC4 = bandasCol4.map(b => criarCanvasDeRecorteNeutro_(regCol4, b.y0, b.y1, undefined, undefined, scaleC4, 6));
+      const sheetC4 = empilharCanvasesComEspacamento_(cropsC4, 18, 24, 20);
+      if (sheetC4) {
+        const txtC4 = await rodarTesseractBilhete(sheetC4, { psm: '6', whitelist: 'R$0123456789,. ' });
+        logs.push(`--- COLUNA VALOR DA APOSTA ---\n${txtC4.trim()}`);
+        const rxVal = /(?:R\s*\$\s*)?(\d{1,3}(?:\.\d{3})*|\d+)\s*[,.]\s*(\d{2})\b/g;
+        let m, soma = 0, qtdVal = 0;
+        while ((m = rxVal.exec(txtC4)) !== null) {
+          const v = parseFloat(`${m[1].replace(/\./g, '')}.${m[2]}`);
+          if (!isNaN(v) && v > 0) { soma += v; qtdVal++; }
+        }
+        if (qtdVal > 0) somaCol4 = Number(soma.toFixed(2));
+      }
+    }
+  }
+
+  // 4. CABEÇALHO VERDE (DATA DA COMPRA)
+  if (typeof onProg === 'function') onProg(92, 'Lendo data da compra...');
+  let dataInfo = { data_bilhete: '', data_bilhete_raw: '' };
+  if (layout.headerBox) {
+    const hdrX0 = xs[0] + Math.floor(layout.tblW * 0.44);
+    const hdrX1 = xs[4] - 4;
+    const regHdr = extrairRegiaoNeutraLoteriasOnline_(
+      layout,
+      hdrX0,
+      layout.headerBox.y0 + 3,
+      hdrX1,
+      layout.headerBox.y1 - 3,
+      55,
+      195
+    );
+    const bandasHdr = detectarBandasHorizontaisNeutras_(regHdr.rowInk, 4);
+    if (bandasHdr.length > 0) {
+      const scaleHdr = Math.min(3.5, Math.max(2.0, 36 / Math.max(9, bandasHdr[bandasHdr.length - 1].h)));
+      const cropsHdr = bandasHdr.map(b => criarCanvasDeRecorteNeutro_(regHdr, b.y0, b.y1, undefined, undefined, scaleHdr, 10));
+      const sheetHdr = empilharCanvasesComEspacamento_(cropsHdr, 16, 20, 16);
+      if (sheetHdr) {
+        const txtHdr = await rodarTesseractBilhete(sheetHdr, { psm: '6' });
+        logs.push(`--- CABEÇALHO DATA DA COMPRA ---\n${txtHdr.trim()}`);
+        dataInfo = extrairDataCompraLoteriasOnline_(txtHdr);
+      }
+    }
+  }
+
+  return {
+    jogos: jogosFinais,
+    concursoInicio: conc.concursoInicio,
+    concursoFim: conc.concursoFim,
+    concursos: conc.concursos,
+    concursoDisplay: conc.concursoDisplay,
+    valorResumo,
+    somaCol4,
+    valorTotal: valorResumo !== null ? valorResumo : somaCol4,
+    dataBilhete: dataInfo.data_bilhete,
+    dataBilheteRaw: dataInfo.data_bilhete_raw
+  };
+}
+
 function parsearBilheteCaixaLocal(textoBruto) {
+  const onlineParsed = parsearTextoLoteriasOnline_(textoBruto);
+  if (onlineParsed && onlineParsed.jogos.length > 0) {
+    return onlineParsed;
+  }
+
   const jogos = extrairJogosBilheteLocal(textoBruto);
   const conc = extrairConcursosBilheteLocal(textoBruto);
   const valorTotal = extrairValorTotalBilheteLocal(textoBruto);
@@ -1091,15 +1883,122 @@ async function executarOcrBilheteDeFonte(fonte, loteInfo = null) {
     );
 
     if (ehPdf) {
-      progTxt.textContent = 'Lendo PDF do bilhete...';
-      progBar.style.width = '35%';
+      progTxt.textContent = `${prefixoLote}Lendo PDF do bilhete...`;
+      progBar.style.width = '18%';
       const pdfRes = await extrairTextoOuCanvasDePDFBilhete(fonte);
       if (pdfRes.modo === 'texto') {
         resultado = pdfRes.parsed;
         logsOcr.push('--- PDF TEXTO DIGITAL ---\n' + pdfRes.texto);
         progBar.style.width = '95%';
+      } else if (pdfRes.modo === 'paginas' && Array.isArray(pdfRes.paginas) && pdfRes.paginas.length > 0) {
+        // Verifica se alguma página é comprovante em tabela do Loterias Online Caixa
+        const layoutsPaginas = pdfRes.paginas.map(cv => detectarTabelaLoteriasOnline_(cv));
+        const temTabelaOnline = layoutsPaginas.some(Boolean);
+
+        if (temTabelaOnline) {
+          const jogosAcum = [];
+          let minIni = Infinity;
+          let maxFim = 0;
+          let valorResumoFinal = null;
+          let somaCol4Total = 0;
+          let temSomaCol4 = false;
+          let dataFinal = '';
+          let dataRawFinal = '';
+
+          for (let pIdx = 0; pIdx < pdfRes.paginas.length; pIdx++) {
+            const lay = layoutsPaginas[pIdx];
+            if (!lay) continue;
+            const tagPag = pdfRes.paginas.length > 1 ? `[Pág ${pIdx + 1}/${pdfRes.paginas.length}] ` : '';
+            logsOcr.push(`=== LOTERIAS ONLINE CAIXA — PÁGINA ${pIdx + 1}/${pdfRes.paginas.length} ===`);
+            const rPag = await lerTabelaLoteriasOnline_(
+              pdfRes.paginas[pIdx],
+              lay,
+              (pct, msg) => {
+                progBar.style.width = Math.min(96, pct) + '%';
+                progTxt.textContent = `${prefixoLote}${tagPag}${msg}`;
+              },
+              logsOcr
+            );
+
+            rPag.jogos.forEach(j => jogosAcum.push(j));
+            if (rPag.concursoInicio) {
+              const n1 = parseInt(rPag.concursoInicio, 10);
+              const n2 = parseInt(rPag.concursoFim || rPag.concursoInicio, 10);
+              if (!isNaN(n1) && n1 < minIni) minIni = n1;
+              if (!isNaN(n2) && n2 > maxFim) maxFim = n2;
+            }
+            if (rPag.valorResumo !== null) {
+              valorResumoFinal = rPag.valorResumo;
+            } else if (rPag.somaCol4 !== null) {
+              somaCol4Total = Number((somaCol4Total + rPag.somaCol4).toFixed(2));
+              temSomaCol4 = true;
+            }
+            if (!dataFinal && rPag.dataBilhete) {
+              dataFinal = rPag.dataBilhete;
+              dataRawFinal = rPag.dataBilheteRaw || rPag.dataBilhete;
+            }
+          }
+
+          const concFinal = (minIni < Infinity && maxFim >= minIni && (maxFim - minIni) < 50)
+            ? montarFaixaConcursosOnline_(minIni, maxFim)
+            : { concursoInicio: '', concursoFim: '', concursos: [], concursoDisplay: '' };
+
+          resultado = {
+            jogos: jogosAcum,
+            concursoInicio: concFinal.concursoInicio,
+            concursoFim: concFinal.concursoFim,
+            concursos: concFinal.concursos,
+            concursoDisplay: concFinal.concursoDisplay,
+            valorTotal: valorResumoFinal !== null ? valorResumoFinal : (temSomaCol4 ? somaCol4Total : null),
+            dataBilhete: dataFinal,
+            dataBilheteRaw: dataRawFinal
+          };
+          progBar.style.width = '96%';
+        } else {
+          fonteImagem = pdfRes.canvas;
+        }
       } else {
         fonteImagem = pdfRes.canvas;
+      }
+    }
+
+    if (!resultado) {
+      // Também detecta print/imagem de tela do Loterias Online Caixa antes do fluxo de bilhete térmico
+      if (!(fonteImagem instanceof HTMLCanvasElement)) {
+        const imgOrigCanvas = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const img = new Image();
+            img.onload = () => {
+              const maxW = 2400;
+              const esc = img.width > maxW ? (maxW / img.width) : 1;
+              const cv = document.createElement('canvas');
+              cv.width = Math.round(img.width * esc);
+              cv.height = Math.round(img.height * esc);
+              cv.getContext('2d', { willReadFrequently: true }).drawImage(img, 0, 0, cv.width, cv.height);
+              resolve(cv);
+            };
+            img.onerror = () => reject(new Error('Não foi possível abrir a imagem do bilhete.'));
+            img.src = reader.result;
+          };
+          reader.onerror = () => reject(new Error('Falha ao ler o arquivo.'));
+          reader.readAsDataURL(fonteImagem);
+        });
+        const layImgOnline = detectarTabelaLoteriasOnline_(imgOrigCanvas);
+        if (layImgOnline) {
+          resultado = await lerTabelaLoteriasOnline_(
+            imgOrigCanvas,
+            layImgOnline,
+            (pct, msg) => {
+              progBar.style.width = Math.min(96, pct) + '%';
+              progTxt.textContent = `${prefixoLote}${msg}`;
+            },
+            logsOcr
+          );
+          progBar.style.width = '96%';
+        } else {
+          fonteImagem = imgOrigCanvas;
+        }
       }
     }
 

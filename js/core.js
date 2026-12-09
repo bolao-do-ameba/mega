@@ -499,8 +499,9 @@ function showMsg(elId, msg, tipo = 'ok') {
 }
 
 function extrairChaveMes(dataStr) {
-  const raw = String(dataStr || '').trim();
-  if (!raw) return { key: '0000-00', label: 'Sem data' };
+  const rawBruto = String(dataStr || '').trim();
+  if (!rawBruto) return { key: '0000-00', label: 'Sem data' };
+  const raw = (typeof formatarDataBR_ === 'function' ? formatarDataBR_(rawBruto, '') : '') || rawBruto;
 
   const meses = [
     'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
@@ -595,9 +596,82 @@ function obterChaveAgrupamentoRodada_(rodada) {
   return 'id_' + String(rodada.id_rodada || '');
 }
 
+function formatarDataBR_(valor, fallback = '') {
+  if (valor === null || valor === undefined) return fallback;
+
+  const formatarObjetoDateBR_ = dt => {
+    if (!(dt instanceof Date) || isNaN(dt.getTime())) return '';
+    try {
+      const parts = new Intl.DateTimeFormat('pt-BR', {
+        timeZone: 'America/Sao_Paulo',
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric'
+      }).formatToParts(dt);
+      const d = (parts.find(p => p.type === 'day') || {}).value || '';
+      const m = (parts.find(p => p.type === 'month') || {}).value || '';
+      const y = (parts.find(p => p.type === 'year') || {}).value || '';
+      if (d && m && y) return `${d}/${m}/${y}`;
+    } catch (_) {}
+    const dd = String(dt.getDate()).padStart(2, '0');
+    const mm = String(dt.getMonth() + 1).padStart(2, '0');
+    const yyyy = dt.getFullYear();
+    return `${dd}/${mm}/${yyyy}`;
+  };
+
+  if (valor instanceof Date) {
+    return formatarObjetoDateBR_(valor) || fallback;
+  }
+
+  const s = String(valor).trim();
+  if (!s) return fallback;
+
+  // Timestamp ISO completo (ex: 2026-08-12T03:00:00.000Z) -> converte no fuso America/Sao_Paulo
+  if (/^\d{4}-\d{2}-\d{2}T/.test(s)) {
+    const dtIso = new Date(s);
+    const fmt = formatarObjetoDateBR_(dtIso);
+    if (fmt) return fmt;
+  }
+
+  // Já no formato brasileiro dd/mm/aaaa (com ou sem hora "HH:mm" após a data)
+  const mBR = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})(?:\b|\s|$)/);
+  if (mBR) {
+    const d = parseInt(mBR[1], 10);
+    const m = parseInt(mBR[2], 10);
+    const y = parseInt(mBR[3], 10);
+    if (d >= 1 && d <= 31 && m >= 1 && m <= 12 && y >= 1900 && y <= 2100) {
+      return `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}`;
+    }
+  }
+
+  // Formato ISO simples YYYY-MM-DD (sem hora -> não sofre deslocamento de fuso)
+  const mISO = s.match(/^(\d{4})[\/.-](\d{1,2})[\/.-](\d{1,2})(?:\b|\s|$)/);
+  if (mISO) {
+    const y = parseInt(mISO[1], 10);
+    const m = parseInt(mISO[2], 10);
+    const d = parseInt(mISO[3], 10);
+    if (d >= 1 && d <= 31 && m >= 1 && m <= 12 && y >= 1900 && y <= 2100) {
+      return `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}`;
+    }
+  }
+
+  // Fallback para Date.toString() (ex: Wed Aug 12 2026 00:00:00 GMT-0300)
+  if (/\b(GMT|UTC|JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\b/i.test(s)) {
+    const dtTxt = new Date(s);
+    const fmt = formatarObjetoDateBR_(dtTxt);
+    if (fmt) return fmt;
+  }
+
+  return s;
+}
+
 function dataBRParaISO_(dataStr) {
   const s = String(dataStr || '').trim();
   if (!s) return '';
+  if (/^\d{4}-\d{2}-\d{2}T/.test(s)) {
+    const br = formatarDataBR_(s, '');
+    if (br) return dataBRParaISO_(br);
+  }
   const mISO = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (mISO) return `${mISO[1]}-${mISO[2]}-${mISO[3]}`;
   const mBR = s.match(/(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})/);
@@ -610,13 +684,7 @@ function dataBRParaISO_(dataStr) {
 function dataISOParaBR_(dataStr) {
   const s = String(dataStr || '').trim();
   if (!s) return '';
-  const mBR = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-  if (mBR) {
-    return `${String(mBR[1]).padStart(2, '0')}/${String(mBR[2]).padStart(2, '0')}/${mBR[3]}`;
-  }
-  const mISO = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (mISO) return `${mISO[3]}/${mISO[2]}/${mISO[1]}`;
-  return s;
+  return formatarDataBR_(s, s);
 }
 
 function hojeISO_() {

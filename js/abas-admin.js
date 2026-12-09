@@ -4,6 +4,11 @@
 // =========================================================================
 
 // Converte entrada monetária com vírgula ou ponto ("72,00", "R$ 1.250,50", "72.00") em Number
+function fmtDataAdmin_(val, fallback = '') {
+  if (typeof formatarDataBR_ === 'function') return formatarDataBR_(val, fallback);
+  return String(val || '').trim() || fallback;
+}
+
 function parseNumeroBR(valor) {
   if (typeof valor === 'number') return isNaN(valor) ? 0 : valor;
   const limpo = String(valor || '').trim().replace(/R\$/gi, '').replace(/\s+/g, '');
@@ -829,7 +834,7 @@ function renderSolicitacoesPendentes(lista) {
         <div class="admin-item-top">
           <div>
             <strong>${escapeHtml(item.nome || 'Participante')}</strong>
-            <div class="admin-item-meta">${escapeHtml(item.telefone || '—')} • ${escapeHtml(item.data_solicitacao || '—')}</div>
+            <div class="admin-item-meta">${escapeHtml(item.telefone || '—')} • ${escapeHtml(fmtDataAdmin_(item.data_solicitacao, '—'))}</div>
           </div>
           <span class="badge badge-amber">PENDENTE</span>
         </div>
@@ -1781,7 +1786,7 @@ function abrirModalEditarPagamento(idParticipacao) {
   document.getElementById('editPagDevido').value = Number(p.valor_devido || 0).toFixed(2);
   document.getElementById('editPagPago').value = Number(p.valor_pago || 0).toFixed(2);
   document.getElementById('editPagStatus').value = 'AUTO';
-  document.getElementById('editPagData').value = p.data_pagamento || '';
+  document.getElementById('editPagData').value = fmtDataAdmin_(p.data_pagamento, '');
   document.getElementById('editPagEstornarDocs').checked = false;
   document.getElementById('editPagFeedback').innerHTML = '';
 
@@ -1807,7 +1812,7 @@ async function salvarEdicaoPagamento() {
       valor_devido: parseNumeroBR(document.getElementById('editPagDevido').value),
       valor_pago: parseNumeroBR(document.getElementById('editPagPago').value),
       status: document.getElementById('editPagStatus').value,
-      data_pagamento: document.getElementById('editPagData').value.trim(),
+      data_pagamento: fmtDataAdmin_(document.getElementById('editPagData').value.trim(), ''),
       estornar_comprovantes: document.getElementById('editPagEstornarDocs').checked
     });
     if (!res.success) throw new Error(res.message || 'Erro ao salvar pagamento.');
@@ -2146,13 +2151,13 @@ function carregarResultadoNoModal_(concursoStr) {
   }
 
   document.getElementById('editResConcurso').value = existente.concurso || alvo;
-  document.getElementById('editResDataApuracao').value = existente.data_apuracao || '';
+  document.getElementById('editResDataApuracao').value = fmtDataAdmin_(existente.data_apuracao, '');
   document.getElementById('editResDezenasTexto').value = Array.isArray(existente.dezenas) ? existente.dezenas.join(' ') : '';
   document.getElementById('editResAcumulou').value = existente.acumulou ? 'SIM' : 'NAO';
   document.getElementById('editResValorProximo').value = existente.valor_estimado_proximo > 0
     ? Number(existente.valor_estimado_proximo).toFixed(2).replace('.', ',')
     : '';
-  document.getElementById('editResDataProximo').value = existente.data_proximo || '';
+  document.getElementById('editResDataProximo').value = fmtDataAdmin_(existente.data_proximo, '');
   document.getElementById('editResFeedback').innerHTML = '';
   document.getElementById('btnExcluirResultado')?.classList.remove('hidden');
 
@@ -2199,11 +2204,11 @@ function fecharModalEditarResultado() {
 
 async function salvarResultadoConcursoAdmin() {
   const concurso = String(document.getElementById('editResConcurso')?.value || '').replace(/\D/g, '');
-  const data_apuracao = String(document.getElementById('editResDataApuracao')?.value || '').trim();
+  const data_apuracao = fmtDataAdmin_(String(document.getElementById('editResDataApuracao')?.value || '').trim(), '');
   const dezenas = parseDezenasResultadoInput_();
   const acumulou = document.getElementById('editResAcumulou')?.value || 'SIM';
   const valor_estimado_proximo = parseNumeroBR(document.getElementById('editResValorProximo')?.value);
-  const data_proximo = String(document.getElementById('editResDataProximo')?.value || '').trim();
+  const data_proximo = fmtDataAdmin_(String(document.getElementById('editResDataProximo')?.value || '').trim(), '');
 
   if (!concurso || parseInt(concurso, 10) <= 0) {
     showMsg('editResFeedback', 'Informe o número do concurso.', 'err');
@@ -2854,7 +2859,8 @@ function renderListaDebitosRetroativosModal() {
     const badge = sal <= 0
       ? '<span class="badge badge-green">PAGO</span>'
       : (pag > 0 ? `<span class="badge badge-amber">Falta ${formatBRL(sal)}</span>` : `<span class="badge badge-red">Falta ${formatBRL(sal)}</span>`);
-    const dataTxt = info.data ? ` • ${escapeHtml(info.data)}` : '';
+    const dataFmt = fmtDataAdmin_(info.data, '');
+    const dataTxt = dataFmt ? ` • ${escapeHtml(dataFmt)}` : '';
     return `
       <div class="retro-deb-item">
         <div style="min-width:0; flex:1;">
